@@ -1,6 +1,14 @@
 ﻿# Cinder Reader Extensions
 
-Community extension repository for the Cinder ebook reader.
+## How To Install
+
+In Cinder, open **Settings → Extensions → Add Repository** and paste this URL.
+
+```text
+https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/main/repo.json
+```
+
+Open the catalog to browse and install extensions.
 
 ## What Are Extensions?
 
@@ -50,6 +58,7 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **WeebCentral** | Manga | Search, read, and download manga from WeebCentral. Credit to Theoenogo for building this extension. |
 | **ComicK Fanmade** | Manga | Read manga, manhwa, and manhua from ComicK Fanmade. No debrid required. |
 | **WEBTOON** | Manga/Comics | Search public WEBTOON Originals and Canvas titles and read web-visible episodes as long-strip chapters. |
+| **MagazineLib** | Magazines | Search magazine issues, browse by category, and download public PDFs directly. No debrid account is required. |
 | **FreeMagazines.top** | Magazines | Search and browse PDF magazines with on-device link resolution and preserved title and cover metadata. No debrid required. |
 | **DownMagaz** | Magazines | Search and download magazine issues. For DownUp links, choose Debrid-Link or Premiumize in [DownMagaz settings](docs/downmagaz.md). Credit to Tonynks for building much of this extension. |
 | **GoComics** | Comics | Read daily comic strips from GoComics, Comics Kingdom, ComicsRSS, and more. Credit to Tonynks for the source extension. |
@@ -163,15 +172,12 @@ Fallback design is informed by
 [ZlibraryKO domain list](https://github.com/ZlibraryKO/zlibrary.koplugin/blob/main/assets/domains.json).
 The separate private Z-Library Direct extension is unchanged.
 
-## How To Install
+### MagazineLib migration
 
-1. Open Cinder -> Settings -> Extensions.
-2. Tap + / Add Repository.
-3. Enter this repository URL:
-   ```text
-   https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/main/repo.json
-   ```
-4. Browse and install extensions from the repository.
+If you installed MagazineLib from the private testing catalog, refresh both
+repositories and update MagazineLib from this catalog. The extension and
+issue IDs carry over. You can select it as your default under **Settings →
+Metadata Providers → Magazines**.
 
 ### Mayberry migration
 
