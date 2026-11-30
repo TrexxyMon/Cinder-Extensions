@@ -317,6 +317,18 @@
                                                ]
                        },
                        {
+                           "id": "magazinelib",
+                           "name": "MagazineLib",
+                           "version": "0.1.1-cinder",
+                           "description": "Search magazine issues and download available public PDFs.",
+                           "language": "Multilingual",
+                           "contentType": "magazine",
+                           "contentTypes": ["magazine"],
+                           "debridSupport": "none",
+                           "excludeFromDefaultMetadataProviders": false,
+                           "scriptUrl": "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/49f3d74e1041662f723cd6abbc5f52d5a35954fb/magazinelib.js"
+                       },
+                       {
                            "id":  "downmagaz",
                            "name":  "DownMagaz",
                            "version":  "4.0.17",
