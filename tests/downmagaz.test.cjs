@@ -41,6 +41,7 @@ function load(options = {}) {
   const calls = [];
   const cinder = {
     parseHTML: parser.exports.parseHTML,
+    store: options.store,
     normalizeText: value => String(value || '').trim(),
     resolveUrl: (url, base) => new URL(url, base).href,
     fetch: async (url, request) => {
@@ -204,4 +205,62 @@ test('Downup ranking matches the hostname, not a substring in another URL', () =
   const h = load();
   const noise = ['https://downup.me.example/ad', 'https://other.example/downup.me', 'https://dwp.la.example/d/test'];
   assert.deepEqual(plain(h.source._debridLinkCandidates([...noise, shortcut])), [shortcut]);
+});
+
+const preference = value => ({ get: async key => {
+  assert.equal(key, 'download_service');
+  return value;
+} });
+
+test('Download Service offers both accounts and defaults to the existing Debrid-Link route', async () => {
+  const setting = load().source.getSettings()[0];
+  assert.equal(setting.id, 'download_service');
+  assert.equal(setting.type, 'select');
+  assert.equal(setting.defaultValue, 'debridlink');
+  assert.deepEqual(Array.from(setting.options, o => o.value), ['debridlink', 'premiumize']);
+  for (const value of [null, 'debridlink', 'unrecognized']) {
+    const result = await load({store: preference(value)}).source.resolve(item);
+    assert.equal(result.debridProvider, 'debridlink');
+    assert.deepEqual(plain(result.debridLinks), [canonical, shortcut]);
+  }
+});
+
+test('Premiumize receives only the canonical file, even with an alternative NovaFile link', async () => {
+  const h = load({store: preference('premiumize'), links: ['https://nfile.cc/example', shortcut]});
+  const result = await h.source.resolve(item);
+  assert.equal(result.debridProvider, 'premiumize');
+  assert.equal(result.debridLink, canonical);
+  assert.deepEqual(plain(result.debridLinks), [canonical]);
+  assert.equal(result.fileName, 'Commando - No. 6000.pdf');
+  assert.equal(result.url, undefined);
+  assert.deepEqual(h.calls.map(c => c.url), [page, shortcut]);
+});
+
+test('Premiumize gets an existing canonical link with no extra probes, even with a preceding shortcut', async () => {
+  const h = load({store: preference('premiumize'), links: [shortcut, canonical]});
+  assert.deepEqual(plain((await h.source.resolve(item)).debridLinks), [canonical]);
+  assert.deepEqual(h.calls.map(c => c.url), [page]);
+});
+
+test('Premiumize tries the next shortcut if the first one fails and recovers its file from the form', async () => {
+  const second = 'https://dwp.la/d/beta';
+  const h = load({store: preference('premiumize'), links: [shortcut, second],
+    host: url => url === shortcut ? ok('', { url: 'https://downup.me/' }) : ok(downloadForm())});
+  assert.deepEqual(plain((await h.source.resolve(item)).debridLinks), [formCanonical]);
+  assert.deepEqual(h.calls.map(c => c.url), [page, shortcut, second]);
+});
+
+test('unresolved shortcuts cannot reach Premiumize', async () => {
+  const h = load({store: preference('premiumize'), host: () => ok('', {url: 'https://downup.me/'})});
+  await assert.rejects(h.source.resolve(item), /resolve a DownUp file link for Premiumize/);
+});
+
+test('Premiumize preserves a direct PDF but does not send an unrelated HTML file host to the provider', async () => {
+  const direct = 'https://files.example/issue.pdf';
+  const h = load({store: preference('premiumize'), links: [direct]});
+  assert.deepEqual(plain(await h.source.resolve(item)), {url: direct, fileName: 'Commando - No. 6000.pdf'});
+  assert.equal(h.calls.length, 1);
+  const unknown = load({store: preference('premiumize'), links: ['https://nfile.cc/abcdefgh'],
+    host: () => ok('', {headers: {'content-type': 'text/html'}})});
+  await assert.rejects(unknown.source.resolve(item), /no DownUp link available for Premiumize/);
 });

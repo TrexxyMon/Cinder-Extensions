@@ -7,7 +7,7 @@ var DownMagazSource = {};
 
 DownMagazSource.id = "downmagaz";
 DownMagazSource.name = "DownMagaz";
-DownMagazSource.version = "4.0.16";
+DownMagazSource.version = "4.0.17";
 DownMagazSource.icon = "\uD83D\uDCF0";
 DownMagazSource.description =
   "Search and browse DownMagaz on device, then resolve issue links for PDF download.";
@@ -22,6 +22,26 @@ DownMagazSource.capabilities = {
 };
 
 DownMagazSource.BASE_URL = "https://downmagaz.net";
+
+DownMagazSource.getSettings = function() {
+  return [{
+    id: "download_service",
+    label: "Download Service",
+    type: "select",
+    defaultValue: "debridlink",
+    options: [
+      { label: "Debrid-Link", value: "debridlink" },
+      { label: "Premiumize", value: "premiumize" }
+    ],
+    subtitle: "Choose the account connected in Cinder for DownUp magazine downloads."
+  }];
+};
+
+DownMagazSource._downloadService = async function() {
+  if (!cinder.store || typeof cinder.store.get !== "function") return "debridlink";
+  var preference = await cinder.store.get("download_service");
+  return preference === "premiumize" ? "premiumize" : "debridlink";
+};
 
 DownMagazSource.CATEGORIES = [
   { id: "comics_magazine", title: "Comics" },
@@ -279,11 +299,13 @@ DownMagazSource._isDownupShortcut = function(url) {
   return /^https?:\/\/(?:www\.)?dwp\.la\/d\/[a-z0-9]+(?:[/?#]|$)/i.test(String(url || ""));
 };
 
+DownMagazSource._isDownupFilePage = function(url) {
+  return /^https?:\/\/(?:www\.)?downup\.me\/[a-z0-9]{12}(?:\/[^?#]*)?(?:[?#].*)?$/i.test(String(url || ""));
+};
+
 DownMagazSource._resolveDownupShortcut = async function(url, referer) {
   if (!this._isDownupShortcut(url)) return url;
-  function isFilePage(candidate) {
-    return /^https?:\/\/(?:www\.)?downup\.me\/[a-z0-9]{12}(?:\/[^?#]*)?(?:[?#].*)?$/i.test(String(candidate || ""));
-  }
+  var isFilePage = this._isDownupFilePage;
   try {
     // HEAD on dwp.la redirects to the homepage; GET reaches the actual file.
     var res = await cinder.fetch(url, {
@@ -479,8 +501,22 @@ DownMagazSource.resolve = async function(item) {
     throw new Error("No downloadable link found on the issue page.");
   }
 
+  var provider = await this._downloadService();
   var wasShortcut = this._isDownupShortcut(chosen);
-  if (wasShortcut) {
+  if (provider === "premiumize" && this._isDownupLink(chosen)) {
+    // Premiumize advertises downup.me, but not the dwp.la shortcut.
+    var filePages = rankedLinks.filter(this._isDownupFilePage);
+    for (var i = 0; !filePages.length && i < rankedLinks.length; i++) {
+      if (!this._isDownupShortcut(rankedLinks[i])) continue;
+      var filePage = await this._resolveDownupShortcut(rankedLinks[i], pageUrl);
+      if (this._isDownupFilePage(filePage)) filePages.push(filePage);
+    }
+    if (!filePages.length) {
+      throw new Error("Could not resolve a DownUp file link for Premiumize. Retry the issue or select Debrid-Link in the extension settings.");
+    }
+    rankedLinks = filePages;
+    chosen = filePages[0];
+  } else if (wasShortcut) {
     var resolvedLink = await this._resolveDownupShortcut(chosen, pageUrl);
     if (resolvedLink !== chosen) {
       // Keep the original shortcut as a fallback if the provider rejects the
@@ -499,22 +535,25 @@ DownMagazSource.resolve = async function(item) {
   else if (lower.indexOf(".epub") >= 0) ext = "epub";
 
   var directUrl = "";
-  if (!wasShortcut && this._looksLikeDirectFileUrl(chosen)) {
-    directUrl = chosen;
-  } else if (!wasShortcut && await this._probeDirectFileUrl(chosen, pageUrl)) {
-    directUrl = chosen;
+  var debridOnly = wasShortcut || (provider === "premiumize" && this._isDownupFilePage(chosen));
+  if (!debridOnly) {
+    if ((!this._isDownupLink(chosen) && this._looksLikeDirectFileUrl(chosen)) ||
+        await this._probeDirectFileUrl(chosen, pageUrl)) directUrl = chosen;
   }
 
+  var fileName = this._slugToFileName(articleMetadata.title, ext);
+  if (provider === "premiumize" && !this._isDownupFilePage(chosen)) {
+    if (directUrl) return { url: directUrl, fileName: fileName };
+    throw new Error("This issue has no DownUp link available for Premiumize.");
+  }
   return {
     url: directUrl || undefined,
     debridLink: chosen,
     debridLinks: rankedLinks,
-    // Current DownMagaz host links resolve reliably through Debrid-Link.
-    // Cinder builds that predate provider hints safely ignore this field.
-    debridProvider: "debridlink",
+    debridProvider: provider,
     // Resolve against the article itself so a stale or generic catalog label
     // can never become the stored issue filename.
-    fileName: this._slugToFileName(articleMetadata.title, ext)
+    fileName: fileName
   };
 };
 

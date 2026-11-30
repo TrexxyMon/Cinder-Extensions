@@ -1,6 +1,17 @@
 # DownMagaz
 
-DownMagaz requires Debrid-Link for its current Downup file-host links.
+DownMagaz supports Debrid-Link and Premiumize for issues that offer a DownUp mirror.
+
+## Choosing a download service in 4.0.17
+
+Debrid-Link is selected by default. To use Premiumize, connect it in Cinder's
+debrid settings, then open the DownMagaz extension settings and set **Download
+Service** to **Premiumize**. Select an issue again to start a download with
+the new service. Queued downloads retain the service they started with.
+
+For Premiumize, the extension follows a DownUp shortcut to the specific file
+page before passing the link to Cinder. Availability depends on the issue
+having a supported mirror and the service being able to retrieve it.
 
 ## 4.0.16: recover file identity when redirect metadata is unavailable
 
