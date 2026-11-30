@@ -319,14 +319,14 @@
                        {
                            "id":  "downmagaz",
                            "name":  "DownMagaz",
-                           "version":  "4.0.16",
+                           "version":  "4.0.17",
                            "description":  "Search and browse DownMagaz on device, then resolve issue links for PDF download.",
                            "language":  "Multilingual",
                            "contentType":  "magazine",
-                           "scriptUrl":  "https://cdn.jsdelivr.net/gh/TrexxyMon/Cinder-Extensions@cb4c33eef70a0fd1a89310779446cd649f1a883c/downmagaz_device.js",
+                           "scriptUrl":  "https://cdn.jsdelivr.net/gh/TrexxyMon/Cinder-Extensions@1d6230cf47c5fffec988fb8368edc10cb590dbb3/downmagaz_device.js",
                            "minCinderVersion":  "2.0.0",
                            "debridSupport":  "required",
-                           "debridDescription":  "Requires Debrid-Link for the current Downup host links.",
+                           "debridDescription":  "Choose your connected Debrid-Link or Premiumize account in DownMagaz settings for DownUp links.",
                            "contentTypes":  [
                                                 "magazine"
                                             ]
