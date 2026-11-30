@@ -2,7 +2,7 @@ var FreeMagazinesSource = {};
 
 FreeMagazinesSource.id = "freemagazines";
 FreeMagazinesSource.name = "FreeMagazines.top";
-FreeMagazinesSource.version = "1.2.4-cinder";
+FreeMagazinesSource.version = "1.2.5-cinder";
 FreeMagazinesSource.icon = "\uD83D\uDCF0";
 FreeMagazinesSource.description = "Browse and search PDF magazines from FreeMagazines.top with on-device resolution.";
 FreeMagazinesSource.contentType = "magazine";
@@ -12,6 +12,7 @@ FreeMagazinesSource.capabilities = {
 	discover: true,
 	download: false,
 	resolve: true,
+	resolveOnDownload: true,
 	searchDownloads: true,
 	manga: false,
 };
@@ -391,6 +392,48 @@ FreeMagazinesSource._isDirectFileUrl = function(url) {
 	return /\.(?:pdf|epub|cbz|cbr)(?:[?#]|$)/i.test(String(url || ""));
 };
 
+FreeMagazinesSource._resolveEasyUploadPreview = async function(previewUrl, articleUrl) {
+	var preview = /^(https:\/\/(?:www\.)?easyupload\.us)\/([A-Za-z0-9_-]+)\/preview\/?(?:[?#][^\s]*)?$/i.exec(previewUrl);
+	if (!preview) return "";
+	var endpoint = preview[1] + "/" + preview[2] + "/download/create";
+	for (var attempt = 0; attempt < 2; attempt++) {
+		var page = await cinder.fetch(previewUrl, { headers: this._coverHeaders(articleUrl), timeout: 15000 });
+		if (!page || page.status !== 200) {
+			throw new Error("EasyUpload could not open this file preview (HTTP " + (page ? page.status : 0) + ").");
+		}
+		var html = String(page.data || "");
+		var advertised = html.match(/\bCREATE_DOWNLOAD_URL\s*=\s*["']([^"']+)["']/);
+		var doc = cinder.parseHTML(html);
+		var tokenNode = doc.querySelector('meta[name="csrf-token"]');
+		var token = tokenNode && tokenNode.attr("content");
+		if (!doc.querySelector("#downloadBtn") || !token || !advertised
+			|| this._absoluteUrl(advertised[1], previewUrl) !== endpoint) return "";
+
+		// Submit the preview's Download button with the same native cookie jar.
+		// Following its returned link inside an Android WebView starts a separate system download.
+		var response = await cinder.fetch(endpoint, {
+			method: "POST",
+			headers: Object.assign({}, this._coverHeaders(previewUrl), {
+				"Accept": "application/json",
+				"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+				"X-CSRF-TOKEN": token,
+			}),
+			body: "_token=" + encodeURIComponent(token),
+			timeout: 15000,
+		});
+		if (response && response.status === 419 && attempt === 0) continue;
+		if (!response || response.status !== 200) {
+			throw new Error("EasyUpload could not create this download (HTTP " + (response ? response.status : 0) + ").");
+		}
+		var payload;
+		try { payload = JSON.parse(response.data); } catch (err) {}
+		var signedUrl = payload && typeof payload.download_link === "string" && payload.download_link;
+		if (signedUrl && /^https:\/\/(?:www\.)?easyupload\.us\/download\/[^\s\\#]+$/i.test(signedUrl)) return signedUrl;
+		throw new Error("EasyUpload did not return a valid file download link.");
+	}
+	return "";
+};
+
 FreeMagazinesSource._getHeader = function(headers, name) {
 	var target = String(name || "").toLowerCase();
 	headers = headers || {};
@@ -727,6 +770,10 @@ FreeMagazinesSource.resolve = async function(item) {
 		};
 	}
 	if (!limeUrl) {
+		var easyUploadFile = await this._resolveEasyUploadPreview(downloadUrl, pageUrl);
+		if (easyUploadFile) {
+			return { url: easyUploadFile, fileName: fileName, headers: this._coverHeaders(downloadUrl) };
+		}
 		return {
 			url: downloadUrl,
 			fileName: fileName,

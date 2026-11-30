@@ -1,6 +1,18 @@
 # FreeMagazines.top
 
-Version `1.2.4-cinder` fixes empty **Search Downloads** results for issues whose
+Version `1.2.5-cinder` hands EasyUpload PDFs to Cinder’s file downloader. On Android,
+the previous browser handoff could send the file to the system Downloads folder
+while Cinder continued waiting. In **Extensions**, refresh the catalog, open
+**Updates**, and install **FreeMagazines.top**. This change works on existing
+Cinder builds.
+
+When you select an issue, the extension submits the Download button on its
+EasyUpload preview and uses the file link returned by the host. Other browser
+previews, direct PDF links and older issue links keep their existing handling.
+
+### Previous version
+
+Version `1.2.4-cinder` fixed empty **Search Downloads** results for issues whose
 article contains a plain **Download PDF** link. The old resolver only recognized
 LimeWire links and WordPress masked download buttons. Current issues can instead
 link directly to a host preview page such as EasyUpload.
@@ -11,10 +23,7 @@ Cinder's existing browser download-button and blob capture flow; direct PDF URLs
 use the existing native download path. LimeWire and masked links remain supported.
 No app update or debrid account is required for this extension fix.
 
-In Cinder's Extensions screen, pull to refresh the repository catalog, then open
-**Updates** and update **FreeMagazines.top** to `1.2.4-cinder`.
-
-Validation:
+### Previous version validation
 
 - Regression tests run the extension with Cinder's actual HTML parser. They cover
   search-to-resolve, static and rendered article links, signed and relative URLs,
