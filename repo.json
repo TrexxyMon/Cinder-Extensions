@@ -676,11 +676,11 @@
                        {
                            "id":  "freemagazines",
                            "name":  "FreeMagazines.top",
-                           "version":  "1.2.4-cinder",
+                           "version":  "1.2.5-cinder",
                            "description":  "Browse and search PDF magazines from FreeMagazines.top with on-device resolution.",
                            "language":  "English",
                            "contentType":  "magazine",
-                           "scriptUrl":  "https://cdn.jsdelivr.net/gh/TrexxyMon/Cinder-Extensions@main/freemagazines.js?v=1.2.4-cinder",
+                           "scriptUrl":  "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/51ba40577b37cc229cf8c924e8477da8eb6b0b90/freemagazines.js",
                            "minCinderVersion":  "2.0.0",
                            "contentTypes":  [
                                                 "magazine"
