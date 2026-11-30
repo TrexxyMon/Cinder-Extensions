@@ -110,8 +110,26 @@ test('an expired EasyUpload session refreshes its form once', async () => {
   assert.deepEqual(h.calls.map(call => call.url), [page, preview, createFile, preview, createFile]);
 });
 
+for (const status of [307, 308]) {
+  test('Android can follow the download form HTTP ' + status + ' without changing its method or body', async () => {
+    let posts = 0;
+    const h = load({ fetch: url => {
+      if (url === page) return ok(article(link(preview)));
+      if (url === preview) return ok(previewHtml());
+      return posts++ ? ok(JSON.stringify({ download_link: signed }))
+        : { status, headers: { Location: '/ExampleFile123/download/create' } };
+    } });
+    assert.equal((await h.source.resolve(item)).url, signed);
+    assert.deepEqual(h.calls.map(call => call.url), [page, preview, createFile, createFile]);
+    assert.deepEqual(h.calls[2].options, h.calls[3].options);
+  });
+}
+
 for (const [label, reply, message, attempts] of [
   ['rate limit', { status: 429 }, /HTTP 429/, 1],
+  ['a foreign redirect', { status: 307, headers: { location: 'https://other.example/file' } }, /HTTP 307/, 1],
+  ['another file redirect', { status: 307, headers: { location: createFile.replace('ExampleFile123', 'OtherFile') } }, /HTTP 307/, 1],
+  ['a repeating redirect', { status: 307, headers: { location: createFile } }, /HTTP 307/, 2],
   ['persistent session expiry', { status: 419 }, /HTTP 419/, 2],
   ['invalid response', ok('<html>error</html>'), /valid file download link/, 1],
   ['unexpected host', ok(JSON.stringify({ download_link: 'https://easyupload.us.example/download/file' })), /valid file download link/, 1],

@@ -411,7 +411,7 @@ FreeMagazinesSource._resolveEasyUploadPreview = async function(previewUrl, artic
 
 		// Submit the preview's Download button with the same native cookie jar.
 		// Following its returned link inside an Android WebView starts a separate system download.
-		var response = await cinder.fetch(endpoint, {
+		var form = {
 			method: "POST",
 			headers: Object.assign({}, this._coverHeaders(previewUrl), {
 				"Accept": "application/json",
@@ -420,7 +420,16 @@ FreeMagazinesSource._resolveEasyUploadPreview = async function(previewUrl, artic
 			}),
 			body: "_token=" + encodeURIComponent(token),
 			timeout: 15000,
-		});
+		};
+		var response = await cinder.fetch(endpoint, form);
+		// Android HTTP clients can return a method-preserving redirect for a POST.
+		// Only replay this form at its own endpoint, once, with the updated cookie jar.
+		if (response && (response.status === 307 || response.status === 308)) {
+			var location = this._getHeader(response.headers, "location");
+			if (location && this._absoluteUrl(location, endpoint) === endpoint) {
+				response = await cinder.fetch(endpoint, form);
+			}
+		}
 		if (response && response.status === 419 && attempt === 0) continue;
 		if (!response || response.status !== 200) {
 			throw new Error("EasyUpload could not create this download (HTTP " + (response ? response.status : 0) + ").");

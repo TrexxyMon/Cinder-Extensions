@@ -10,6 +10,12 @@ When you select an issue, the extension submits the Download button on its
 EasyUpload preview and uses the file link returned by the host. Other browser
 previews, direct PDF links and older issue links keep their existing handling.
 
+An Android 15 emulator downloaded all 10,583,260 bytes of the *Artists Down
+Under* test issue. Its SHA-256 matched an independent desktop download. The
+same Android check also read PDF bytes for *Interiors Monthly*. These checks
+exercise the file transfer. Library import in an installed Cinder build is a
+separate check.
+
 ### Previous version
 
 Version `1.2.4-cinder` fixed empty **Search Downloads** results for issues whose
