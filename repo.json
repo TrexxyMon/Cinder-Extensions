@@ -680,7 +680,7 @@
                            "description":  "Browse and search PDF magazines from FreeMagazines.top with on-device resolution.",
                            "language":  "English",
                            "contentType":  "magazine",
-                           "scriptUrl":  "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/51ba40577b37cc229cf8c924e8477da8eb6b0b90/freemagazines.js",
+                           "scriptUrl":  "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/e40d37d39c01ecfeebaf0e65c280c92ccb77760d/freemagazines.js",
                            "minCinderVersion":  "2.0.0",
                            "contentTypes":  [
                                                 "magazine"
