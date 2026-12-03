@@ -1,13 +1,15 @@
 # DownMagaz
 
-DownMagaz supports Debrid-Link and Premiumize for issues that offer a DownUp mirror.
+DownMagaz can download an issue through your own DownUp account when the issue offers a DownUp link. Debrid-Link and Premiumize are also available.
 
-## Choosing a download service in 4.0.17
+## Choosing a download service
 
-Debrid-Link is selected by default. To use Premiumize, connect it in Cinder's
-debrid settings, then open the DownMagaz extension settings and set **Download
-Service** to **Premiumize**. Select an issue again to start a download with
-the new service. Queued downloads retain the service they started with.
+Update **DownMagaz** in Cinder’s extensions. Existing users keep their chosen service. New installs default to Debrid-Link.
+
+- **DownUp account (direct)** — Open the DownMagaz extension settings and tap **Sign in to DownUp**. Sign in on DownUp, close the sign-in window, then select **DownUp account (direct)** under **Download Service** and tap **Save**. Choose an issue and tap **Download**. Cinder uses the signed-in session for files your account can download.
+- **Debrid-Link or Premiumize** — Connect the service in Cinder’s debrid settings, select it under **Download Service** in DownMagaz, and tap **Save**.
+
+If you used **DownMagaz (DownUp Preview)**, select your preferred service in the public **DownMagaz** extension. The two entries have separate settings. To retry an issue with a newly selected service, start the download again from the issue page. Queued downloads retain their original service.
 
 For Premiumize, the extension follows a DownUp shortcut to the specific file
 page before passing the link to Cinder. Availability depends on the issue

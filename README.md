@@ -60,7 +60,7 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **WEBTOON** | Manga/Comics | Search public WEBTOON Originals and Canvas titles and read web-visible episodes as long-strip chapters. |
 | **MagazineLib** | Magazines | Search magazine issues, browse by category, and download public PDFs directly. No debrid account is required. |
 | **FreeMagazines.top** | Magazines | Search and browse PDF magazines with on-device link resolution and preserved title and cover metadata. No debrid required. |
-| **DownMagaz** | Magazines | Search and download magazine issues. For DownUp links, choose Debrid-Link or Premiumize in [DownMagaz settings](docs/downmagaz.md). Credit to Tonynks for building much of this extension. |
+| **DownMagaz** | Magazines | Search and download magazine issues using Debrid-Link, Premiumize, or a signed-in DownUp account. Credit to Tonynks for building much of this extension. [Download setup](docs/downmagaz.md) |
 | **GoComics** | Comics | Read daily comic strips from GoComics, Comics Kingdom, ComicsRSS, and more. Credit to Tonynks for the source extension. |
 | **ComicHubFree** | Comics | Search and read western comics from ComicHubFree. |
 | **BatCave** | Comics | Search and discover western comics, browse issue lists, and stream chapter pages. No debrid required. |
