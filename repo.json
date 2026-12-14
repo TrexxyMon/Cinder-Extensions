@@ -634,12 +634,13 @@
                        {
                            "id":  "elscione",
                            "name":  "ElScione Server",
-                           "version":  "0.1.1-cinder",
-                           "description":  "Search ElScione\u0027s h5ai ebook and manga server for EPUB, PDF, CBZ, and CBR files.",
+                           "version":  "0.1.2-cinder",
+                           "description":  "Search ElScione for EPUB, PDF, CBZ, and CBR files. Use Verify Website if prompted.",
                            "language":  "Multilingual",
                            "contentType":  "webnovel",
-                           "scriptUrl":  "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/main/elscione.js",
-                           "minCinderVersion":  "2.0.0",
+                           "browser":  { "startUrl": "https://server.elscione.com/", "userAgent": "mobile" },
+                           "scriptUrl":  "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/3504eff146be0362157d80275d8be595ecf99b56/elscione.js",
+                           "minCinderVersion":  "1.2.4",
                            "contentTypes":  [
                                                 "webnovel",
                                                 "manga"

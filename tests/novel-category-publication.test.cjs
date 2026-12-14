@@ -8,7 +8,7 @@ const manifest = JSON.parse(readFileSync(path.join(root, 'repo.json'), 'utf8'));
 const versions = {
  readnovel: '0.1.2-cinder', novelbin: '0.1.7-cinder', novelfire: '0.1.9-cinder',
  webnovel: '0.1.4-cinder', witchculttranslation: '0.1.4',
- swaytranslations: '0.1.1-cinder', elscione: '0.1.1-cinder',
+ swaytranslations: '0.1.1-cinder', elscione: '0.1.2-cinder',
 };
 function load(id) {
  const context = vm.createContext({ cinder: { store: { get: async () => null } } });
@@ -32,7 +32,13 @@ for (const [id, version] of Object.entries(versions)) {
   assert.deepEqual(Array.from(source.contentSubtypes), entry.contentSubtypes);
   assert.ok(entry.contentSubtypes.includes('lightNovel'));
   assert.ok(entry.language);
-  assert.equal(entry.scriptUrl, 'https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/main/' + id + '.js');
+  if (id === 'elscione') {
+   assert.match(entry.scriptUrl, /^https:\/\/raw\.githubusercontent\.com\/TrexxyMon\/Cinder-Extensions\/[a-f0-9]{40}\/elscione\.js$/);
+   assert.deepEqual(entry.browser, { ...source.browser });
+   assert.equal(entry.description, source.description);
+  } else {
+   assert.equal(entry.scriptUrl, 'https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/main/' + id + '.js');
+  }
   assert.equal(typeof source.search, 'function');
   assert.equal(source.capabilities.search, true);
   if (id === 'swaytranslations' || id === 'elscione') {

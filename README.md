@@ -44,7 +44,7 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **Bookracy** | Books | Search and download ebooks, comics, and manga from Bookracy's open library API. |
 | **LibGen** | Books | Direct download-source extension with on-device link resolution. |
 | **Mayberry** | Books | Search and download books from the federated Mayberry library network, with covers, metadata, and New Releases, New Arrivals, and Top Reads discovery shelves. |
-| **ElScione Server** | Web & Light Novels/Manga | Search an h5ai ebook and manga server for EPUB, PDF, CBZ, and CBR files. |
+| **ElScione Server** | Web & Light Novels/Manga | Search by series title for EPUB, PDF, CBZ, and CBR files. If prompted, tap **Verify** or open **Verify Website** in the extension settings. Complete the check, then retry the search. If the site blocks access, try again later. |
 | **OceanofPDF** | Books | OceanofPDF-first search with EPUB/PDF results, browser checks when possible, Verify Website for required interactive checks, signed downloads with matching browser identity and scoped clearance, and ReadRobe as a fallback only. |
 | **Royal Road** | Webnovels | Search chaptered fiction from Royal Road and package it into EPUB for reading in Cinder. |
 | **ReadNovelEU** | Web & Light Novels | Search and read chaptered web novels from the current WuxiaWorld destination. |
