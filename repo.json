@@ -13,6 +13,21 @@
     ],
     "extensions":  [
                        {
+                           "id": "iamgoingtoread-audiobooks",
+                           "name": "I Am Going To Read Audiobooks",
+                           "version": "0.1.1-cinder",
+                           "description": "Browse, listen to and download audiobooks already on the shelf.",
+                           "language": "Multilingual",
+                           "contentType": "audiobooks",
+                           "contentTypes": ["audiobook"],
+                           "debridSupport": "none",
+                           "excludeFromDefaultMetadataProviders": true,
+                           "browser": { "startUrl": "https://iamgoingtoread.web.app/" },
+                           "capabilities": { "search": true, "searchDownloads": true, "discover": true, "resolve": true, "resolveOnDownload": true, "download": false, "manga": false, "audioStreaming": true },
+                           "scriptUrl": "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/dfc3396e33e73854b416873fa5f3c062c1531f5d/iamgoingtoread-audiobooks.js",
+                           "minCinderVersion": "1.2.4"
+                       },
+                       {
                            "id": "fulllengthaudiobooks",
                            "name": "FullLengthAudioBooks",
                            "version": "0.1.1-cinder",
@@ -124,6 +139,21 @@
                            "debridSupport": "required",
                            "debridDescription": "Requires a connected debrid service.",
                            "scriptUrl": "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/main/knaben-audiobooks.js",
+                           "minCinderVersion": "1.2.4"
+                       },
+                       {
+                           "id": "iamgoingtoread-ebooks",
+                           "name": "I Am Going To Read Ebooks",
+                           "version": "0.1.1-cinder",
+                           "description": "Browse and download EPUB and PDF books already on the shelf.",
+                           "language": "Multilingual",
+                           "contentType": "books",
+                           "contentTypes": ["ebook"],
+                           "debridSupport": "none",
+                           "excludeFromDefaultMetadataProviders": true,
+                           "browser": { "startUrl": "https://iamgoingtoread.web.app/" },
+                           "capabilities": { "search": true, "searchDownloads": true, "discover": true, "resolve": true, "resolveOnDownload": true, "download": false, "manga": false, "audioStreaming": false },
+                           "scriptUrl": "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/dfc3396e33e73854b416873fa5f3c062c1531f5d/iamgoingtoread-ebooks.js",
                            "minCinderVersion": "1.2.4"
                        },
                        {

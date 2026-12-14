@@ -24,6 +24,7 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 
 | Extension | Type | Description |
 |---|---|---|
+| **[I Am Going To Read Audiobooks](docs/iamgoingtoread.md#audiobooks)** | Audiobooks | Stream or download single and multipart audiobooks from the shared shelf. No debrid required. |
 | **FullLengthAudioBooks** | Audiobooks | Stream or download audiobooks, including editions with tracks spread across several pages. No debrid required. |
 | **BookAudioBooks** | Audiobooks | Search and browse recent titles, then stream or download their tracks in order. No debrid required. |
 | **Audiozaic** | Audiobooks | Download the numbered MP3 parts together for offline listening. No debrid required. |
@@ -36,6 +37,7 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **MangaDex** | Manga | Search manga from MangaDex.org, a free community-run manga platform. |
 | **MangaK** | Manga | Read manga, manhwa, and manhua from MangaK. No debrid required. |
 | **MangaKakalot** | Manga | Read manga, manhwa, and manhua from MangaKakalot. No debrid required. |
+| **[I Am Going To Read Ebooks](docs/iamgoingtoread.md#ebooks)** | Books | Browse and download EPUB and PDF editions from the shared shelf. No debrid required. |
 | **OPDS Catalog** | Books | Connect to your OPDS-compatible server, including Komga, Kavita, Calibre-web, and COPS. |
 | **Anna's Archive** | Books | On-device search and direct downloads, with optional TorBox resolution without a supporter key. |
 | **Z-Library** | Books | Anonymous search and account downloads with automatic API mirror fallback, optional session keys, language/format preferences, and discovery shelves. Created by Stick. |
@@ -66,6 +68,15 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **BatCave** | Comics | Search and discover western comics, browse issue lists, and stream chapter pages. No debrid required. |
 | **Sway Translations** | Web & Light Novels | Search WordPress novel pages for EPUB/PDF downloads. |
 | **BBato** | Manga | Read manga, manhwa, and manhua from BBato. |
+
+### I Am Going To Read
+
+Install **Ebooks** or **Audiobooks** separately in Cinder `1.2.4` or later.
+Both search books already on the shelf. The website handles new book requests.
+
+If you installed either source from the testing catalog, refresh both repositories
+and [update in place](docs/iamgoingtoread.md#updating-from-the-testing-catalog)
+to `0.1.1-cinder` or later. The extension and book IDs stay the same.
 
 ### Audiobook extensions
 
