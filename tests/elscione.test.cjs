@@ -12,6 +12,9 @@ const folder = root + 'Sample%20Story/';
 const file = folder + 'Volume%2001.epub';
 const anubis = '<html><title>Making sure you&#39;re not a bot!</title><main id="anubis-main"></main></html>';
 const cf = '<title>Just a moment...</title><form id="challenge-form"></form>';
+const forbidden = '<html><head><title>403 Forbidden</title></head><body><h1>403 Forbidden</h1><hr>nginx</body></html>';
+const rootUrl = home.slice(0, -1) + root;
+const rendered = '<div id="items"><a href="Sample%20Story/">Sample Story</a></div>';
 const denied = '<title>Attention Required! | Cloudflare</title>Sorry, you have been blocked';
 const reply = (data, status = 200) => ({data, status});
 const empty = () => reply({items: []});
@@ -77,13 +80,15 @@ for (const [name, response] of [['Anubis 200', reply(anubis)], ['Cloudflare 403'
                 return reply(cf);
             },
             verifyWebsite(url, options) {
-                assert.equal(url, home);
+                assert.equal(url, rootUrl);
                 assert.equal(options.signal, signal);
-                assert.ok(parser.parseHTML('<a href="/Manga/">Manga</a>').querySelector(options.successSelector));
+                assert.ok(parser.parseHTML(rendered).querySelector(options.successSelector));
+                assert.ok(!parser.parseHTML(forbidden).querySelector(options.successSelector));
+                assert.ok(!parser.parseHTML(cf).querySelector(options.successSelector));
                 assert.ok(parser.parseHTML(anubis).querySelector(options.blockedSelector));
                 assert.ok(parser.parseHTML(cf).querySelector(options.blockedSelector));
                 verified++;
-                return reply('<a href="/Manga/">Manga</a>');
+                return reply('<div id="items"><a href="../">Parent directory</a></div>');
             }
         });
         const rows = await s.search('sample', 1, undefined, {signal});
@@ -97,7 +102,7 @@ test('passive search passes the host Verify action through unchanged, with no ca
     let checked = false;
     let calls = 0;
     const action = Object.assign(new Error('Verify website to continue'), {
-        code: 'WEBSITE_VERIFICATION_REQUIRED', websiteVerification: {url: home}, stopSearch: true
+        code: 'WEBSITE_VERIFICATION_REQUIRED', websiteVerification: {url: rootUrl}, stopSearch: true
     });
     const s = source({
         fetch(...args) { calls++; return checked ? listing(...args) : reply(anubis); },
@@ -107,9 +112,90 @@ test('passive search passes the host Verify action through unchanged, with no ca
     assert.equal(calls, 1);
     checked = true;
     assert.equal((await s.search('sample', 0)).length, 4);
-    assert.equal(s.getSettings()[0].url, home);
+    assert.equal(s.getSettings()[0].url, rootUrl);
     await s.completeSettingAction('verify_website');
     assert.equal(Object.keys(s._listingCache).length, 0);
+});
+
+test('Android plain 403 responses, including WebView HTML wrapped in HTTP 200, do not open a verification window', async () => {
+    for (const [post, browser] of [
+        [reply(cf, 403), reply(forbidden)], [reply(anubis), reply('<h1>403 Forbidden</h1>')],
+        [reply('Forbidden', 403), reply('', 0)], [reply('', 403), undefined],
+    ]) {
+        const s = source({
+            fetch: () => post, fetchBrowser: browser && (() => browser),
+            verifyWebsite() { assert.fail('a refusal is not a challenge'); }
+        });
+        await assert.rejects(s.search('sample'), /403 Forbidden/);
+        await assert.rejects(s.testConnection(), /403 Forbidden/);
+        assert.equal(Object.keys(s._listingCache).length, 0);
+    }
+    const s = source({fetch: () => reply('', 403), fetchBrowser: () => reply(rendered)});
+    assert.equal(await s.testConnection(), true);
+});
+
+test('interactive verification consumes the exact folder and reuses its browser session without another POST', async () => {
+    const requests = [];
+    const s = source({
+        fetch() { requests.push('POST'); return reply('', 403); },
+        fetchBrowser(url) {
+            const path = new URL(url).pathname;
+            requests.push(path);
+            if (path === root) return reply(cf);
+            if (path === folder) return reply('<div id="items"><a href="Volume%2001.epub">Vol 1</a></div>');
+            return reply('<div id="items">0 items</div>');
+        },
+        verifyWebsite(url) { requests.push('Verify ' + url); return reply(rendered); },
+    });
+    const rows = await s.search('sample');
+    assert.deepEqual(requests.slice(0, 4), ['POST', root, 'Verify ' + rootUrl, folder]);
+    assert.equal(requests.filter(r => r === 'POST' || r === root).length, 2);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].extra.href, file);
+});
+
+test('passive Verify retries the requested folder through the browser before making another JSON request', async () => {
+    let posts = 0, verified = false;
+    const action = Object.assign(new Error('Verify'), {code: 'WEBSITE_VERIFICATION_REQUIRED'});
+    const s = source({
+        fetch() { posts++; return reply(cf, 403); },
+        fetchBrowser() { return reply(verified ? rendered : cf); },
+        verifyWebsite(url) { assert.equal(url, rootUrl); throw action; },
+    });
+    await assert.rejects(s.search('sample', 0), e => e === action);
+    verified = true;
+    assert.equal(await s.testConnection(), true);
+    assert.equal(posts, 1);
+    assert.equal(await s.testConnection(), true);
+    assert.equal(posts, 2, 'the browser retry is consumed once');
+});
+
+test('manual mode keeps the verification window closed and can use a saved directory session', async () => {
+    for (const value of ['false', false]) {
+        let page = cf, posts = 0;
+        const s = source({
+            store: { get(key) { assert.equal(key, 'auto_verify_website'); return value; } },
+            fetch() { posts++; return reply(cf, 403); },
+            fetchBrowser: () => reply(page),
+            verifyWebsite() { assert.fail('manual verification only'); }
+        });
+        assert.equal(s.getSettings()[1].defaultValue, 'true');
+        await assert.rejects(s.testConnection(), /Verify Website/);
+        await s.completeSettingAction('verify_website');
+        page = rendered;
+        assert.equal(await s.testConnection(), true);
+        assert.equal(posts, 1);
+    }
+});
+
+test('leaving a manual check on a challenge cannot open the automatic window on the next attempt', async () => {
+    const s = source({
+        fetch() { assert.fail('retry should read the browser session first'); },
+        fetchBrowser: () => reply(cf),
+        verifyWebsite() { assert.fail('already tried manual verification'); }
+    });
+    await s.completeSettingAction('verify_website');
+    await assert.rejects(s.testConnection(), /Verify Website/);
 });
 
 test('a saved browser session can read rendered directories with relative and absolute links', async () => {

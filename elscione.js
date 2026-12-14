@@ -2,7 +2,7 @@ var ElScioneSource = {};
 
 ElScioneSource.id = "elscione";
 ElScioneSource.name = "ElScione Server";
-ElScioneSource.version = "0.1.2-cinder";
+ElScioneSource.version = "0.1.3-cinder";
 ElScioneSource.icon = "ES";
 ElScioneSource.description = "Search ElScione for EPUB, PDF, CBZ, and CBR files. Use Verify Website if prompted.";
 ElScioneSource.contentType = "webnovel";
@@ -21,11 +21,18 @@ ElScioneSource.BASE_URL = "https://server.elscione.com";
 ElScioneSource.browser = { startUrl: ElScioneSource.BASE_URL + "/", userAgent: "mobile" };
 ElScioneSource.getSettings = function() {
     return [{
-        id: "verify_website", label: "Verify Website", type: "webview", url: this.browser.startUrl,
-        subtitle: "Complete the website check, then return and retry search.",
+        id: "verify_website", label: "Verify Website", type: "webview", url: this._absoluteUrl(this.ROOTS[0].href),
+        subtitle: "Wait for the folder list, then close this page and search again.",
+    }, {
+        id: "auto_verify_website", label: "Automatically Open Verification", type: "toggle", defaultValue: "true",
+        subtitle: "If the check keeps reloading, turn this off, save, then use Verify Website here.",
     }];
 };
-ElScioneSource.completeSettingAction = async function() { this._listingCache = {}; };
+ElScioneSource.completeSettingAction = async function(id) {
+    if (id !== "verify_website") return;
+    this._listingCache = {};
+    this._browserRetry = { href: this.ROOTS[0].href, until: Date.now() + 60000, manual: true };
+};
 
 ElScioneSource.MAX_RESULTS = 50;
 ElScioneSource.MAX_FOLDER_CANDIDATES = 14;
@@ -358,22 +365,34 @@ ElScioneSource._inspect = function(response) {
     if (/<title[^>]*>\s*Attention Required[^<]*Cloudflare|id=["']cf-error-details|Sorry, you have been blocked/i.test(html)) {
         throw this._stop("ElScione has blocked access from this connection. Try again later.");
     }
-    if (status === 403 || status === 401 || /id=["'](?:anubis[-_]|cf-challenge|challenge-form)|\/\.within\.website\/x\/cmd\/anubis\/|<title[^>]*>\s*(?:Just a moment|Making sure you)|window\._cf_chl_opt\s*=/i.test(html)) return "verify";
+    var headers = response && response.headers || {};
+    if ((headers["cf-mitigated"] || headers["Cf-Mitigated"]) === "challenge" ||
+        /id=["'](?:anubis[-_]|cf-challenge|challenge-form)|\/\.within\.website\/x\/cmd\/anubis\/|<title[^>]*>\s*(?:Just a moment|Making sure you)|window\._cf_chl_opt\s*=/i.test(html)) return "verify";
+    // Android's fetchBrowser returns the rendered error document with status 200.
+    if (status === 403 || /<(?:title|h1)\b[^>]*>\s*403\s+Forbidden\b/i.test(html)) return "denied";
     if (status === 404 || status === 405) return "missing";
     if (status < 200 || status >= 300) throw this._stop(status ? "ElScione listing failed (HTTP " + status + ")." : "Could not connect to ElScione. Please retry.");
     return "ok";
 };
 
 ElScioneSource._loadDirectory = async function(href, budget) {
-    var challenge = false;
-    if (!budget.browser) {
+    var state;
+    var url = this._absoluteUrl(href);
+    // Passive Verify actions resume via a new search, not the awaiting call.
+    var retry = this._browserRetry;
+    var resume = cinder.fetchBrowser && retry && retry.href === href && retry.until > Date.now();
+    if (resume) {
+        this._browserRetry = null;
+        if (retry.manual) budget.verified = true;
+    }
+    if (!budget.browser && !resume) {
         var response = await cinder.fetch(this.BASE_URL + "/", {
-            method: "POST", headers: this._headers(this._absoluteUrl(href)),
+            method: "POST", headers: this._headers(url),
             body: { action: "get", items: { href: href, what: 1 } },
             signal: budget.signal, timeout: this._timeout(budget, 6000),
         });
         this._timeout(budget, 6000);
-        var state = this._inspect(response);
+        state = this._inspect(response);
         if (state === "ok") {
             var items = this._extractPayloadItems(response.data);
             if (items !== null) {
@@ -381,12 +400,11 @@ ElScioneSource._loadDirectory = async function(href, budget) {
                 if (!items.length || children.length || items.some(function(item) { return item.href === href; })) return children;
             }
         }
-        challenge = state === "verify";
     }
 
     // A saved browser session can still display a directory when the JSON request cannot.
     if (cinder.fetchBrowser) {
-        var page = await cinder.fetchBrowser(this._absoluteUrl(href), {
+        var page = await cinder.fetchBrowser(url, {
             browserUserAgent: "mobile", signal: budget.signal, timeout: this._timeout(budget, 4200),
             headers: {
                 "X-Cinder-Suppress-Interactive": "1",
@@ -395,7 +413,7 @@ ElScioneSource._loadDirectory = async function(href, budget) {
             },
         });
         this._timeout(budget, 4200);
-        if (!challenge || (page && page.status)) {
+        if ((state !== "verify" && state !== "denied") || (page && page.status)) {
             var pageState = this._inspect(page);
             if (pageState === "ok") {
                 var links = this._directoryLinks(page.data, href);
@@ -405,12 +423,19 @@ ElScioneSource._loadDirectory = async function(href, budget) {
                 }
             }
             if (pageState === "missing") throw new Error("ElScione directory unavailable (HTTP 404 or 405).");
-            challenge = challenge || pageState === "verify";
+            // A plain server refusal has no puzzle for the user to complete.
+            if (pageState === "denied" || pageState === "verify") state = pageState;
         }
     }
-    if (!challenge) throw new Error("ElScione did not return a readable directory listing.");
+    if (state === "denied") throw this._stop("ElScione refused access (403 Forbidden). There is no verification to complete. Try again later.");
+    if (state !== "verify") {
+        if (resume) return this._loadDirectory(href, budget);
+        throw new Error("ElScione did not return a readable directory listing.");
+    }
     if (budget.results && budget.results.length) throw this._stop("ElScione requires verification for further results.");
-    if (budget.verified || !cinder.verifyWebsite) {
+    var auto = cinder.store && await cinder.store.get("auto_verify_website");
+    this._timeout(budget, 6000);
+    if (budget.verified || !cinder.verifyWebsite || auto === false || auto === "false") {
         throw this._stop("ElScione still requires verification. Open Verify Website in its settings, then retry.");
     }
 
@@ -418,17 +443,28 @@ ElScioneSource._loadDirectory = async function(href, budget) {
     budget.verified = true;
     var started = Date.now();
     try {
-        await cinder.verifyWebsite(this.browser.startUrl, {
+        var verified = await cinder.verifyWebsite(url, {
             signal: budget.signal, browserUserAgent: "mobile",
-            successSelector: 'a[href*="Officially"][href*="Translated"], a[href$="Manga/"], a[href$="Books/"], [data-href$="Manga/"]',
+            successSelector: '#items a[href], #items [data-href], .item a[href], a.item[href], .item[data-href], a[href$=".epub"], a[href$=".pdf"], a[href$=".cbz"], a[href$=".cbr"]',
             blockedSelector: "#anubis-main, #anubis_challenge, #challenge-form, #cf-challenge-running, #cf-error-details",
         });
     } catch (error) {
+        if (error.code === "WEBSITE_VERIFICATION_REQUIRED") this._browserRetry = { href: href, until: Date.now() + 180000 };
         if (!error.stopSearch) error.stopSearch = true;
         throw error;
     } finally {
         budget.deadline += Date.now() - started;
     }
+    this._timeout(budget, 6000);
+    var verifiedState = this._inspect(verified);
+    if (verifiedState === "denied") throw this._stop("ElScione refused access (403 Forbidden). Try again later.");
+    if (verifiedState !== "ok") throw this._stop("ElScione still requires verification. Open Verify Website in its settings, then retry.");
+    var listing = this._directoryLinks(verified.data, href);
+    if (listing !== null) {
+        budget.browser = !!cinder.fetchBrowser;
+        return listing;
+    }
+    // Some directory themes expose the container before populating the entries.
     budget.browser = false;
     return this._loadDirectory(href, budget);
 };
