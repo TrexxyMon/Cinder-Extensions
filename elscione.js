@@ -2,9 +2,9 @@ var ElScioneSource = {};
 
 ElScioneSource.id = "elscione";
 ElScioneSource.name = "ElScione Server";
-ElScioneSource.version = "0.1.1-cinder";
+ElScioneSource.version = "0.1.2-cinder";
 ElScioneSource.icon = "ES";
-ElScioneSource.description = "Search ElScione's h5ai ebook and manga server for EPUB, PDF, CBZ, and CBR files.";
+ElScioneSource.description = "Search ElScione for EPUB, PDF, CBZ, and CBR files. Use Verify Website if prompted.";
 ElScioneSource.contentType = "webnovel";
 ElScioneSource.contentTypes = ["webnovel", "manga"];
 ElScioneSource.contentSubtypes = ["lightNovel", "webFiction", "manga"];
@@ -18,6 +18,15 @@ ElScioneSource.capabilities = {
 };
 
 ElScioneSource.BASE_URL = "https://server.elscione.com";
+ElScioneSource.browser = { startUrl: ElScioneSource.BASE_URL + "/", userAgent: "mobile" };
+ElScioneSource.getSettings = function() {
+    return [{
+        id: "verify_website", label: "Verify Website", type: "webview", url: this.browser.startUrl,
+        subtitle: "Complete the website check, then return and retry search.",
+    }];
+};
+ElScioneSource.completeSettingAction = async function() { this._listingCache = {}; };
+
 ElScioneSource.MAX_RESULTS = 50;
 ElScioneSource.MAX_FOLDER_CANDIDATES = 14;
 ElScioneSource.MAX_DIRECTORY_FETCHES = 22;
@@ -163,13 +172,6 @@ ElScioneSource._tokens = function(query) {
     return tokens;
 };
 
-ElScioneSource._slug = function(text) {
-    return this._normalizeText(text)
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 80) || "elscione";
-};
-
 ElScioneSource._hash = function(text) {
     var hash = 5381;
     var value = String(text || "");
@@ -240,12 +242,7 @@ ElScioneSource._safePathForUrl = function(href) {
 };
 
 ElScioneSource._absoluteUrl = function(href) {
-    var value = String(href || "").trim();
-    if (!value) return "";
-    if (/^https?:\/\//i.test(value)) return value;
-    if (value.indexOf("//") === 0) return "https:" + value;
-    if (value.charAt(0) !== "/") value = "/" + value;
-    return this.BASE_URL + this._safePathForUrl(value);
+    return this.BASE_URL + this._safePathForUrl(href);
 };
 
 ElScioneSource._formatSize = function(size) {
@@ -260,119 +257,190 @@ ElScioneSource._formatSize = function(size) {
     return (unit === 0 ? String(Math.round(bytes)) : bytes.toFixed(bytes >= 10 ? 1 : 2)) + " " + units[unit];
 };
 
+// A valid empty listing is different from a failed request or an interstitial.
 ElScioneSource._extractPayloadItems = function(payload) {
     var data = payload;
     if (typeof data === "string") {
-        var trimmed = data.trim();
-        if (!trimmed || trimmed.charAt(0) === "<") return [];
-        try {
-            data = JSON.parse(trimmed);
-        } catch (_) {
-            return [];
-        }
+        try { data = JSON.parse(data); } catch (_) { return null; }
     }
-
-    var visit = function(value, depth) {
-        if (!value || depth > 5) return [];
+    function visit(value, depth, isListing) {
+        if (!value || typeof value !== "object" || depth > 5 || value.error) return null;
         if (Array.isArray(value)) {
-            var hasHref = false;
-            for (var i = 0; i < value.length; i++) {
-                if (value[i] && typeof value[i] === "object" && value[i].href) {
-                    hasHref = true;
-                    break;
-                }
-            }
-            if (hasHref) return value;
-            return [];
+            var items = value.filter(function(item) { return item && typeof item.href === "string" && item.href; });
+            return items.length || (isListing && !value.length) ? items : null;
         }
-        if (typeof value === "object") {
-            if (Array.isArray(value.items)) {
-                var direct = visit(value.items, depth + 1);
-                if (direct.length) return direct;
-            }
-            for (var key in value) {
-                if (!Object.prototype.hasOwnProperty.call(value, key) || key === "options" || key === "types" || key === "theme" || key === "langs") continue;
-                var nested = visit(value[key], depth + 1);
-                if (nested.length) return nested;
-            }
+        var direct = visit(value.items, depth + 1, true);
+        if (direct) return direct;
+        for (var key in value) {
+            if (!Object.prototype.hasOwnProperty.call(value, key) || /^(items|options|types|theme|langs)$/.test(key)) continue;
+            var nested = visit(value[key], depth + 1, false);
+            if (nested) return nested;
         }
-        return [];
-    };
-
-    return visit(data, 0).filter(function(item) {
-        return item && item.href;
-    });
+        return null;
+    }
+    return visit(data, 0, true);
 };
 
-ElScioneSource._normalizeHref = function(href) {
-    var value = String(href || "").trim();
-    if (!value) return "/";
-    if (/^https?:\/\//i.test(value)) {
-        value = value.replace(/^https?:\/\/[^/]+/i, "");
-    }
-    if (value.charAt(0) !== "/") value = "/" + value;
+// Accept only paths on this server. Never forward a saved session to a listing's external links.
+ElScioneSource._normalizeHref = function(href, directory) {
+    var value = String(href || "").trim().split(/[?#]/)[0];
+    if (!value || value.indexOf("//") === 0) return "";
+    if (/^[a-z][\w+.-]*:/i.test(value) && value.indexOf(this.BASE_URL + "/") !== 0) return "";
+    if (value.indexOf(this.BASE_URL + "/") === 0) value = value.slice(this.BASE_URL.length);
+    if (directory && ("/" + value).indexOf(directory) === 0) value = "/" + value;
+    if (value.charAt(0) !== "/") value = (directory || "/") + value.replace(/^\.\//, "");
+    if (/%2f|%5c/i.test(value) || /\\|\/\/|[\x00-\x1f]|(?:^|\/)\.{1,2}(?:\/|$)/.test(this._safeDecodeUri(value))) return "";
     return value;
 };
 
-ElScioneSource._samePath = function(a, b) {
-    return this._safeDecodeUri(this._normalizeHref(a)).replace(/\/+$/, "") === this._safeDecodeUri(this._normalizeHref(b)).replace(/\/+$/, "");
-};
-
 ElScioneSource._immediateChildren = function(items, href) {
-    var dirHref = this._normalizeHref(href);
-    var decodedDir = this._safeDecodeUri(dirHref);
-    if (decodedDir.charAt(decodedDir.length - 1) !== "/") decodedDir += "/";
-
+    var dir = this._safeDecodeUri(href);
     var children = [];
     var seen = {};
     for (var i = 0; i < items.length; i++) {
-        var rawHref = this._normalizeHref(items[i].href);
-        var decodedHref = this._safeDecodeUri(rawHref);
-        if (!decodedHref || decodedHref === decodedDir.replace(/\/$/, "")) continue;
-        if (decodedHref.indexOf(decodedDir) !== 0) continue;
-        var rest = decodedHref.slice(decodedDir.length);
-        if (!rest) continue;
-        var comparable = rest.replace(/\/$/, "");
-        if (comparable.indexOf("/") >= 0) continue;
-        if (seen[rawHref]) continue;
-        seen[rawHref] = true;
-        children.push(items[i]);
+        var path = this._normalizeHref(items[i].href, href);
+        var decoded = this._safeDecodeUri(path);
+        if (decoded.indexOf(dir) !== 0 || seen[decoded]) continue;
+        var rest = decoded.slice(dir.length).replace(/\/$/, "");
+        if (!rest || rest.indexOf("/") >= 0) continue;
+        seen[decoded] = true;
+        children.push({ href: path, size: items[i].size });
     }
     return children;
 };
 
-ElScioneSource._requestListing = async function(href) {
-    var normalized = this._normalizeHref(href);
-    var now = Date.now ? Date.now() : new Date().getTime();
-    var cached = this._listingCache[normalized];
-    if (cached && now - cached.time < this.CACHE_TTL_MS) return cached.items;
+ElScioneSource._directoryLinks = function(html, href) {
+    if (typeof html !== "string" || !cinder.parseHTML) return null;
+    var doc = cinder.parseHTML(html);
+    var links = doc.querySelectorAll("#items a[href], #items [data-href], .item a[href], .item[data-href]");
+    if (!links.length) links = doc.querySelectorAll("a[href], [data-href]");
+    var items = [];
+    var rootLinks = 0;
+    for (var i = 0; i < links.length; i++) {
+        var link = links[i];
+        var path = link.attr("data-href") || link.attr("href");
+        if (/^(?:\/|\.\/)?(?:Manga|Books|Officially(?:%20| )Translated(?:%20| )Light(?:%20| )Novels)\/$/.test(path)) rootLinks++;
+        items.push({ href: path, size: link.attr("data-size") });
+    }
+    if (rootLinks >= 2) return null;
+    var children = this._immediateChildren(items, href);
+    // A site landing page or error page is not an empty directory.
+    if (children.some(function(item) { return this._isFolder(item) || this._isSupportedFile(item); }, this)) return children;
+    if (doc.querySelector("#items, .items, #content") && />\s*(?:0 items|Empty folder|This folder is empty)\s*</i.test(html)) return [];
+    return null;
+};
 
-    var response = await cinder.fetch(this.BASE_URL + "/", {
-        method: "POST",
-        headers: this._headers(this.BASE_URL + this._safePathForUrl(normalized)),
-        body: {
-            action: "get",
-            items: {
-                href: normalized,
-                what: 1,
+ElScioneSource._stop = function(message) {
+    var error = new Error(message);
+    error.stopSearch = true;
+    return error;
+};
+
+ElScioneSource._budget = function(context) {
+    return { signal: context && context.signal, remaining: this.MAX_DIRECTORY_FETCHES, deadline: Date.now() + 13500 };
+};
+
+ElScioneSource._timeout = function(budget, maxMs) {
+    if (budget.signal && budget.signal.aborted) {
+        var error = this._stop("ElScione search cancelled.");
+        error.name = "AbortError";
+        throw error;
+    }
+    var left = budget.deadline - Date.now();
+    if (left <= 0) throw this._stop("ElScione took too long to return its directory. Please retry.");
+    return Math.min(left, maxMs);
+};
+
+ElScioneSource._inspect = function(response) {
+    var status = Number(response && response.status) || 0;
+    var html = response && typeof response.data === "string" && /^\s*</.test(response.data) ? response.data : "";
+    if (status === 429) throw this._stop("ElScione is rate limiting requests (HTTP 429). Try again later.");
+    if (/<title[^>]*>\s*Attention Required[^<]*Cloudflare|id=["']cf-error-details|Sorry, you have been blocked/i.test(html)) {
+        throw this._stop("ElScione has blocked access from this connection. Try again later.");
+    }
+    if (status === 403 || status === 401 || /id=["'](?:anubis[-_]|cf-challenge|challenge-form)|\/\.within\.website\/x\/cmd\/anubis\/|<title[^>]*>\s*(?:Just a moment|Making sure you)|window\._cf_chl_opt\s*=/i.test(html)) return "verify";
+    if (status === 404 || status === 405) return "missing";
+    if (status < 200 || status >= 300) throw this._stop(status ? "ElScione listing failed (HTTP " + status + ")." : "Could not connect to ElScione. Please retry.");
+    return "ok";
+};
+
+ElScioneSource._loadDirectory = async function(href, budget) {
+    var challenge = false;
+    if (!budget.browser) {
+        var response = await cinder.fetch(this.BASE_URL + "/", {
+            method: "POST", headers: this._headers(this._absoluteUrl(href)),
+            body: { action: "get", items: { href: href, what: 1 } },
+            signal: budget.signal, timeout: this._timeout(budget, 6000),
+        });
+        this._timeout(budget, 6000);
+        var state = this._inspect(response);
+        if (state === "ok") {
+            var items = this._extractPayloadItems(response.data);
+            if (items !== null) {
+                var children = this._immediateChildren(items, href);
+                if (!items.length || children.length || items.some(function(item) { return item.href === href; })) return children;
+            }
+        }
+        challenge = state === "verify";
+    }
+
+    // A saved browser session can still display a directory when the JSON request cannot.
+    if (cinder.fetchBrowser) {
+        var page = await cinder.fetchBrowser(this._absoluteUrl(href), {
+            browserUserAgent: "mobile", signal: budget.signal, timeout: this._timeout(budget, 4200),
+            headers: {
+                "X-Cinder-Suppress-Interactive": "1",
+                "X-Cinder-Wait-For-Selector": '#items a[href], .item a[href], [data-href], a[href$="/"]',
+                "X-Cinder-Min-Wait-Ms": "150", "X-Cinder-Max-Wait-Ms": "1800",
             },
-        },
-        timeout: 25000,
-    });
-
-    var status = response && response.status ? Number(response.status) : 0;
-    var data = response ? response.data : null;
-    var text = typeof data === "string" ? data : "";
-    if (status < 200 || status >= 300) {
-        throw new Error("ElScione listing failed (HTTP " + status + ")");
+        });
+        this._timeout(budget, 4200);
+        if (!challenge || (page && page.status)) {
+            var pageState = this._inspect(page);
+            if (pageState === "ok") {
+                var links = this._directoryLinks(page.data, href);
+                if (links !== null) {
+                    budget.browser = true;
+                    return links;
+                }
+            }
+            if (pageState === "missing") throw new Error("ElScione directory unavailable (HTTP 404 or 405).");
+            challenge = challenge || pageState === "verify";
+        }
     }
-    if (text && /cf-challenge|challenge-platform|just a moment|cloudflare/i.test(text)) {
-        throw new Error("ElScione is presenting a browser challenge. Try again after opening the source in a browser session.");
+    if (!challenge) throw new Error("ElScione did not return a readable directory listing.");
+    if (budget.results && budget.results.length) throw this._stop("ElScione requires verification for further results.");
+    if (budget.verified || !cinder.verifyWebsite) {
+        throw this._stop("ElScione still requires verification. Open Verify Website in its settings, then retry.");
     }
 
-    var allItems = this._extractPayloadItems(data);
-    var children = this._immediateChildren(allItems, normalized);
-    this._listingCache[normalized] = { time: now, items: children };
+    // Cinder converts this into a Verify action for passive searches. Preserve its error and signal.
+    budget.verified = true;
+    var started = Date.now();
+    try {
+        await cinder.verifyWebsite(this.browser.startUrl, {
+            signal: budget.signal, browserUserAgent: "mobile",
+            successSelector: 'a[href*="Officially"][href*="Translated"], a[href$="Manga/"], a[href$="Books/"], [data-href$="Manga/"]',
+            blockedSelector: "#anubis-main, #anubis_challenge, #challenge-form, #cf-challenge-running, #cf-error-details",
+        });
+    } catch (error) {
+        if (!error.stopSearch) error.stopSearch = true;
+        throw error;
+    } finally {
+        budget.deadline += Date.now() - started;
+    }
+    budget.browser = false;
+    return this._loadDirectory(href, budget);
+};
+
+ElScioneSource._requestListing = async function(href, budget) {
+    this._timeout(budget, 6000);
+    var cached = this._listingCache[href];
+    if (cached && Date.now() - cached.time < this.CACHE_TTL_MS) return cached.items;
+    var children = await this._loadDirectory(href, budget);
+    var keys = Object.keys(this._listingCache);
+    if (keys.length >= this.MAX_DIRECTORY_FETCHES) delete this._listingCache[keys[0]];
+    this._listingCache[href] = { time: Date.now(), items: children };
     return children;
 };
 
@@ -418,7 +486,7 @@ ElScioneSource._addResult = function(results, seen, item, root, matchedFolder) {
 ElScioneSource._collectFromFolder = async function(folder, root, results, seen, budget, depth) {
     if (!folder || !folder.href || results.length >= this.MAX_RESULTS || budget.remaining <= 0) return;
     budget.remaining--;
-    var children = await this._requestListing(folder.href);
+    var children = await this._requestListing(folder.href, budget);
     var subfolders = [];
 
     for (var i = 0; i < children.length && results.length < this.MAX_RESULTS; i++) {
@@ -442,7 +510,7 @@ ElScioneSource._collectFromFolder = async function(folder, root, results, seen, 
 ElScioneSource._searchRoot = async function(root, tokens, results, seen, budget) {
     if (results.length >= this.MAX_RESULTS || budget.remaining <= 0) return;
     budget.remaining--;
-    var children = await this._requestListing(root.href);
+    var children = await this._requestListing(root.href, budget);
     var folders = [];
 
     for (var i = 0; i < children.length; i++) {
@@ -468,69 +536,65 @@ ElScioneSource._searchRoot = async function(root, tokens, results, seen, budget)
     }
 };
 
-ElScioneSource.search = async function(query, page) {
-    if (page && page > 0) return [];
-    var text = String(query || "").trim();
-    if (!text) return [];
-    var tokens = this._tokens(text);
+ElScioneSource.search = async function(query, page, options, context) {
+    // Global search starts at 0 and source browsing starts at 1. This source returns one batch.
+    if (page > 1) return [];
+    var tokens = this._tokens(String(query || "").trim());
     if (!tokens.length) return [];
 
     var results = [];
     var seen = {};
-    var budget = { remaining: this.MAX_DIRECTORY_FETCHES };
-    var roots = this.ROOTS.filter(function(root) { return !root.fallback; });
-    var fallbackRoots = this.ROOTS.filter(function(root) { return !!root.fallback; });
-
-    for (var i = 0; i < roots.length && results.length < this.MAX_RESULTS && budget.remaining > 0; i++) {
+    var budget = this._budget(context);
+    budget.results = results;
+    var failure;
+    for (var i = 0; i < this.ROOTS.length && results.length < this.MAX_RESULTS && budget.remaining > 0; i++) {
+        var root = this.ROOTS[i];
+        if (root.fallback && (results.length >= 8 || tokens.join(" ").length < 4)) continue;
         try {
-            await this._searchRoot(roots[i], tokens, results, seen, budget);
-        } catch (err) {
-            if (typeof cinder !== "undefined" && cinder.warn) {
-                cinder.warn("[ElScione] root search failed for " + roots[i].id + ": " + (err && err.message ? err.message : String(err)));
+            await this._searchRoot(root, tokens, results, seen, budget);
+        } catch (error) {
+            if (error.name === "AbortError" || error.code === "WEBSITE_VERIFICATION_REQUIRED") throw error;
+            if (error.stopSearch) {
+                if (!results.length) throw error;
+                break;
             }
+            failure = failure || error;
+            if (cinder.warn) cinder.warn("[ElScione] " + root.id + ": " + error.message);
         }
     }
-
-    if (results.length < 8 && tokens.join(" ").length >= 4) {
-        for (var j = 0; j < fallbackRoots.length && results.length < this.MAX_RESULTS && budget.remaining > 0; j++) {
-            try {
-                await this._searchRoot(fallbackRoots[j], tokens, results, seen, budget);
-            } catch (err2) {
-                if (typeof cinder !== "undefined" && cinder.warn) {
-                    cinder.warn("[ElScione] fallback search failed for " + fallbackRoots[j].id + ": " + (err2 && err2.message ? err2.message : String(err2)));
-                }
-            }
-        }
+    if (!results.length && failure) {
+        failure.stopSearch = true;
+        throw failure;
     }
-
     return results.slice(0, this.MAX_RESULTS);
 };
 
-ElScioneSource.searchDownloads = async function(bookOrQuery, page) {
-    var query = "";
-    if (typeof bookOrQuery === "string") {
-        query = bookOrQuery;
-    } else if (bookOrQuery) {
-        query = [bookOrQuery.title, bookOrQuery.author].filter(Boolean).join(" ");
-    }
-    return this.search(query, page || 0);
+ElScioneSource.searchDownloads = async function(bookOrQuery, page, options, context) {
+    // Directory names normally contain just the series title.
+    var query = typeof bookOrQuery === "string" ? bookOrQuery : bookOrQuery && (bookOrQuery.title || bookOrQuery.author);
+    return this.search(query, page, options, context);
+};
+
+ElScioneSource.testConnection = async function(context) {
+    var items = await this._loadDirectory(this.ROOTS[0].href, this._budget(context));
+    return items.length > 0;
 };
 
 ElScioneSource.resolve = async function(item) {
     if (!item) throw new Error("ElScione item is missing.");
-    var href = item.extra && item.extra.href ? String(item.extra.href) : String(item.url || "");
-    var url = /^https?:\/\//i.test(href) ? href : this._absoluteUrl(href);
-    var format = this._extension(href || url);
-    if (!this.SUPPORTED_EXTENSIONS[format]) {
+    var href = this._normalizeHref(item.extra && item.extra.href || item.url);
+    var path = this._safeDecodeUri(href);
+    var allowed = this.ROOTS.some(function(root) { return path.indexOf(decodeURIComponent(root.href)) === 0; });
+    if (!allowed || !this._isSupportedFile({ href: href })) {
         throw new Error("ElScione result is not a supported reader file.");
     }
-    var parentHref = item.extra && item.extra.parentHref ? String(item.extra.parentHref) : this._dirname(href);
-    var fileName = item.extra && item.extra.fileName ? String(item.extra.fileName) : this._basename(href || url);
-    return {
-        url: url,
-        fileName: fileName || (this._slug(item.title || "elscione") + "." + format),
-        headers: this._downloadHeaders(this._absoluteUrl(parentHref || "/")),
-    };
+    var url = this._absoluteUrl(href);
+    var headers = this._downloadHeaders(this._absoluteUrl(this._dirname(href)));
+    if (cinder.getBrowserSessionHeaders) {
+        var session = await cinder.getBrowserSessionHeaders(url);
+        if (session && session.Cookie) headers.Cookie = session.Cookie;
+    }
+    return { url: url, fileName: this._basename(href), headers: headers };
 };
 
 __cinderExport = ElScioneSource;
