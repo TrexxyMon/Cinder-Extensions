@@ -718,6 +718,20 @@
                                             ]
                        },
                        {
+                           "id": "getcomics",
+                           "name": "GetComics",
+                           "version": "0.1.1-cinder",
+                           "description": "Search and download individual comic issues and collected editions from GetComics.",
+                           "language": "English",
+                           "contentType": "comics",
+                           "contentTypes": ["comic"],
+                           "contentSubtypes": ["westernComic"],
+                           "debridSupport": "none",
+                           "browser": { "startUrl": "https://getcomics.org/" },
+                           "capabilities": { "search": true, "searchDownloads": true, "discover": true, "download": true, "resolve": true, "resolveOnDownload": true, "manga": false },
+                           "scriptUrl": "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/f2dcf50a12710b754ce9837351aaf1cee5b28917/getcomics.js"
+                       },
+                       {
                            "id":  "readallcomics",
                            "name":  "ReadAllComics",
                            "version":  "0.1.4-cinder",

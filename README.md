@@ -55,6 +55,7 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **Luminare Translations** | Books/Webnovels | Search public light novels, load rich metadata and covers, and build available chapters with illustrations into EPUB. No debrid required. |
 | **BronsTL** | Books/Webnovels | Search public light novels, load metadata and covers, and build available chapters with illustrations into EPUB. No debrid required. |
 | **Literotica** | Webnovels | Search adult fiction and build public stories into EPUB on device. No debrid required. |
+| **[GetComics](docs/getcomics.md)** | Comics | Browse and download individual issues and collected editions for offline reading. Supports CBZ, CBR and PDF through direct links or Pixeldrain. No debrid required. |
 | **ReadComicsOnline** | Comics | Search, read, and download comics from ReadComicsOnline. |
 | **ReadAllComics** | Comics | Search and read western comics with chaptered image pages. No debrid required. |
 | **WeebCentral** | Manga | Search, read, and download manga from WeebCentral. Credit to Theoenogo for building this extension. |
@@ -68,6 +69,16 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **BatCave** | Comics | Search and discover western comics, browse issue lists, and stream chapter pages. No debrid required. |
 | **Sway Translations** | Web & Light Novels | Search WordPress novel pages for EPUB/PDF downloads. |
 | **BBato** | Manga | Read manga, manhwa, and manhua from BBato. |
+
+### GetComics
+
+Browse **Latest Comics**, **DC Comics**, **Marvel Comics** and **Other Comics**.
+Choose a single-file release. If a transfer fails after it starts, enable
+**Prefer Pixeldrain** in the extension settings and retry.
+
+If you installed GetComics from the testing catalog, refresh both repositories
+and [update in place](docs/getcomics.md#updating-from-the-testing-catalog) to
+`0.1.1-cinder` or later. Keep your existing installation.
 
 ### I Am Going To Read
 
