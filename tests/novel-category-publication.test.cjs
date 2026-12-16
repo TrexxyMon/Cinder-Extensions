@@ -8,7 +8,7 @@ const manifest = JSON.parse(readFileSync(path.join(root, 'repo.json'), 'utf8'));
 const versions = {
  readnovel: '0.1.2-cinder', novelbin: '0.1.7-cinder', novelfire: '0.1.9-cinder',
  webnovel: '0.1.4-cinder', witchculttranslation: '0.1.4',
- swaytranslations: '0.1.1-cinder', elscione: '0.1.3-cinder',
+ swaytranslations: '0.1.1-cinder', elscione: '0.1.4-cinder',
 };
 function load(id) {
  const context = vm.createContext({ cinder: { store: { get: async () => null } } });
