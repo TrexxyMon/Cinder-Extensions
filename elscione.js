@@ -2,9 +2,9 @@ var ElScioneSource = {};
 
 ElScioneSource.id = "elscione";
 ElScioneSource.name = "ElScione Server";
-ElScioneSource.version = "0.1.3-cinder";
+ElScioneSource.version = "0.1.4-cinder";
 ElScioneSource.icon = "ES";
-ElScioneSource.description = "Search ElScione for EPUB, PDF, CBZ, and CBR files. Use Verify Website if prompted.";
+ElScioneSource.description = "Search ElScione for EPUB, PDF, CBZ, and CBR files. Choose the original server or the elsci.one mirror in settings.";
 ElScioneSource.contentType = "webnovel";
 ElScioneSource.contentTypes = ["webnovel", "manga"];
 ElScioneSource.contentSubtypes = ["lightNovel", "webFiction", "manga"];
@@ -13,25 +13,51 @@ ElScioneSource.capabilities = {
     discover: false,
     download: false,
     resolve: true,
+    resolveOnDownload: true,
     searchDownloads: true,
     manga: false,
 };
 
-ElScioneSource.BASE_URL = "https://server.elscione.com";
+ElScioneSource.ORIGINAL = "https://server.elscione.com";
+ElScioneSource.MIRROR = "https://server.elsci.one";
+ElScioneSource.BASE_URL = ElScioneSource.ORIGINAL;
 ElScioneSource.browser = { startUrl: ElScioneSource.BASE_URL + "/", userAgent: "mobile" };
+
+// Capture one origin per operation. Only the implementation is shared.
+var ElScioneMirror = Object.create(ElScioneSource);
+ElScioneMirror.BASE_URL = ElScioneSource.MIRROR;
+ElScioneMirror._listingCache = {};
+ElScioneMirror._browserRetry = null;
+
+ElScioneSource._selectedServer = async function() {
+    var choice = cinder.store && cinder.store.get && await cinder.store.get("server");
+    return choice === "mirror" ? ElScioneMirror : this;
+};
+
 ElScioneSource.getSettings = function() {
     return [{
-        id: "verify_website", label: "Verify Website", type: "webview", url: this._absoluteUrl(this.ROOTS[0].href),
-        subtitle: "Wait for the folder list, then close this page and search again.",
+        id: "server", label: "Server", type: "select", defaultValue: "original",
+        options: [
+            { label: "server.elscione.com (original)", value: "original" },
+            { label: "server.elsci.one (mirror)", value: "mirror" },
+        ],
+        subtitle: "Save and search again. The mirror never opens verification automatically. Some connections get a 403.",
     }, {
         id: "auto_verify_website", label: "Automatically Open Verification", type: "toggle", defaultValue: "true",
-        subtitle: "If the check keeps reloading, turn this off, save, then use Verify Website here.",
+        subtitle: "Original server only. If the check keeps reloading, turn this off and save.",
+    }, {
+        id: "verify_website", label: "Verify Website", type: "webview", url: this.ORIGINAL + this.ROOTS[0].href,
+        subtitle: "Original server only. Close the page once the folders appear, then search again.",
+    }, {
+        id: "connect_mirror", label: "Open Mirror", type: "webview", url: this.MIRROR + this.ROOTS[0].href,
+        subtitle: "Check whether this device can see the mirror’s folders.",
     }];
 };
 ElScioneSource.completeSettingAction = async function(id) {
-    if (id !== "verify_website") return;
-    this._listingCache = {};
-    this._browserRetry = { href: this.ROOTS[0].href, until: Date.now() + 60000, manual: true };
+    if (id !== "verify_website" && id !== "connect_mirror") return;
+    var server = id === "connect_mirror" ? ElScioneMirror : this;
+    server._listingCache = {};
+    if (id === "verify_website") server._browserRetry = { href: server.ROOTS[0].href, until: Date.now() + 60000, manual: true };
 };
 
 ElScioneSource.MAX_RESULTS = 50;
@@ -369,13 +395,17 @@ ElScioneSource._inspect = function(response) {
     if ((headers["cf-mitigated"] || headers["Cf-Mitigated"]) === "challenge" ||
         /id=["'](?:anubis[-_]|cf-challenge|challenge-form)|\/\.within\.website\/x\/cmd\/anubis\/|<title[^>]*>\s*(?:Just a moment|Making sure you)|window\._cf_chl_opt\s*=/i.test(html)) return "verify";
     // Android's fetchBrowser returns the rendered error document with status 200.
-    if (status === 403 || /<(?:title|h1)\b[^>]*>\s*403\s+Forbidden\b/i.test(html)) return "denied";
+    if (status === 403 || /<(?:title|h1)\b[^>]*>\s*(?:403\s+Forbidden\b|Access Forbidden\s*-\s*403\b)/i.test(html)) return "denied";
     if (status === 404 || status === 405) return "missing";
     if (status < 200 || status >= 300) throw this._stop(status ? "ElScione listing failed (HTTP " + status + ")." : "Could not connect to ElScione. Please retry.");
     return "ok";
 };
 
+// h5ai mounts the sort buttons and the parent link before the listing arrives.
+ElScioneSource._mirrorReady = '#items .item.folder:not(.folder-parent) a[href], #items .item.file a[href], #items [data-href], #items a[href$=".epub"], #items a[href$=".pdf"], #items a[href$=".cbz"], #items a[href$=".cbr"]';
+
 ElScioneSource._loadDirectory = async function(href, budget) {
+    var mirror = this.BASE_URL === this.MIRROR;
     var state;
     var url = this._absoluteUrl(href);
     // Passive Verify actions resume via a new search, not the awaiting call.
@@ -385,7 +415,10 @@ ElScioneSource._loadDirectory = async function(href, budget) {
         this._browserRetry = null;
         if (retry.manual) budget.verified = true;
     }
-    if (!budget.browser && !resume) {
+    // The mirror serves a rendered directory. Its direct JSON endpoint can
+    // return 403 even when this same folder opens normally in the browser.
+    if (mirror && !cinder.fetchBrowser) throw this._stop("The ElScione mirror requires Cinder’s browser. Select the original server in settings.");
+    if (!mirror && !budget.browser && !resume) {
         var response = await cinder.fetch(this.BASE_URL + "/", {
             method: "POST", headers: this._headers(url),
             body: { action: "get", items: { href: href, what: 1 } },
@@ -405,11 +438,11 @@ ElScioneSource._loadDirectory = async function(href, budget) {
     // A saved browser session can still display a directory when the JSON request cannot.
     if (cinder.fetchBrowser) {
         var page = await cinder.fetchBrowser(url, {
-            browserUserAgent: "mobile", signal: budget.signal, timeout: this._timeout(budget, 4200),
+            browserUserAgent: "mobile", signal: budget.signal, timeout: this._timeout(budget, mirror ? 6200 : 4200),
             headers: {
                 "X-Cinder-Suppress-Interactive": "1",
-                "X-Cinder-Wait-For-Selector": '#items a[href], .item a[href], [data-href], a[href$="/"]',
-                "X-Cinder-Min-Wait-Ms": "150", "X-Cinder-Max-Wait-Ms": "1800",
+                "X-Cinder-Wait-For-Selector": mirror ? this._mirrorReady : '#items a[href], .item a[href], [data-href], a[href$="/"]',
+                "X-Cinder-Min-Wait-Ms": "150", "X-Cinder-Max-Wait-Ms": mirror ? "3000" : "1800",
             },
         });
         this._timeout(budget, 4200);
@@ -427,7 +460,9 @@ ElScioneSource._loadDirectory = async function(href, budget) {
             if (pageState === "denied" || pageState === "verify") state = pageState;
         }
     }
-    if (state === "denied") throw this._stop("ElScione refused access (403 Forbidden). There is no verification to complete. Try again later.");
+    if (mirror && state === "verify") throw this._stop("The mirror is requesting verification. Use Open Mirror in ElScione settings or select the original server.");
+    if (mirror && !state) throw this._stop("The mirror did not return a readable folder. Check Open Mirror in ElScione settings.");
+    if (state === "denied") throw this._stop("ElScione refused access (403 Forbidden). There is no verification to complete. Try the other server in ElScione settings.");
     if (state !== "verify") {
         if (resume) return this._loadDirectory(href, budget);
         throw new Error("ElScione did not return a readable directory listing.");
@@ -578,6 +613,11 @@ ElScioneSource.search = async function(query, page, options, context) {
     var tokens = this._tokens(String(query || "").trim());
     if (!tokens.length) return [];
 
+    var server = await this._selectedServer();
+    return server._search(tokens, context);
+};
+
+ElScioneSource._search = async function(tokens, context) {
     var results = [];
     var seen = {};
     var budget = this._budget(context);
@@ -612,22 +652,52 @@ ElScioneSource.searchDownloads = async function(bookOrQuery, page, options, cont
 };
 
 ElScioneSource.testConnection = async function(context) {
-    var items = await this._loadDirectory(this.ROOTS[0].href, this._budget(context));
+    var server = await this._selectedServer();
+    var items = await server._loadDirectory(server.ROOTS[0].href, server._budget(context));
     return items.length > 0;
 };
 
-ElScioneSource.resolve = async function(item) {
+ElScioneSource.resolve = async function(item, context) {
     if (!item) throw new Error("ElScione item is missing.");
-    var href = this._normalizeHref(item.extra && item.extra.href || item.url);
+    // Preserve the origin of a saved or queued result across setting changes.
+    var url = String(item.url || "").trim();
+    var server = url.indexOf(this.MIRROR + "/") === 0 ? ElScioneMirror :
+        url.indexOf(this.ORIGINAL + "/") === 0 ? this : await this._selectedServer();
+    var href = server._normalizeHref(item.extra && item.extra.href || url);
+    if (url && server._safeDecodeUri(server._normalizeHref(url)) !== server._safeDecodeUri(href)) {
+        throw new Error("ElScione result is not a supported reader file.");
+    }
+    return server._resolvePath(href, context);
+};
+
+ElScioneSource._resolvePath = async function(href, context) {
+    var budget = this._budget(context);
+    this._timeout(budget, 6000);
     var path = this._safeDecodeUri(href);
     var allowed = this.ROOTS.some(function(root) { return path.indexOf(decodeURIComponent(root.href)) === 0; });
     if (!allowed || !this._isSupportedFile({ href: href })) {
         throw new Error("ElScione result is not a supported reader file.");
     }
     var url = this._absoluteUrl(href);
-    var headers = this._downloadHeaders(this._absoluteUrl(this._dirname(href)));
+    var parent = this._dirname(href);
+    var headers = this._downloadHeaders(this._absoluteUrl(parent));
+    if (this.BASE_URL === this.MIRROR) {
+        // A queued download can outlive its search. Reopen only a stale
+        // parent folder and make sure it still lists the exact chosen file.
+        var items = await this._requestListing(parent, budget);
+        this._timeout(budget, 6000);
+        if (!items.some(function(item) { return this._safeDecodeUri(item.href) === path; }, this)) {
+            throw this._stop("This file is no longer listed on the ElScione mirror.");
+        }
+        // Share the folder's WebView session without copying its cookies
+        // into a search result or the download queue.
+        delete headers["User-Agent"];
+        return { url: url, fileName: this._basename(href), headers: headers,
+            downloadRequest: { method: "GET", useBrowser: true } };
+    }
     if (cinder.getBrowserSessionHeaders) {
         var session = await cinder.getBrowserSessionHeaders(url);
+        this._timeout(budget, 6000);
         if (session && session.Cookie) headers.Cookie = session.Cookie;
     }
     return { url: url, fileName: this._basename(href), headers: headers };

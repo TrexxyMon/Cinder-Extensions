@@ -112,7 +112,7 @@ test('passive search passes the host Verify action through unchanged, with no ca
     assert.equal(calls, 1);
     checked = true;
     assert.equal((await s.search('sample', 0)).length, 4);
-    assert.equal(s.getSettings()[0].url, rootUrl);
+    assert.equal(s.getSettings().find(row => row.id === 'verify_website').url, rootUrl);
     await s.completeSettingAction('verify_website');
     assert.equal(Object.keys(s._listingCache).length, 0);
 });
@@ -174,12 +174,12 @@ test('manual mode keeps the verification window closed and can use a saved direc
     for (const value of ['false', false]) {
         let page = cf, posts = 0;
         const s = source({
-            store: { get(key) { assert.equal(key, 'auto_verify_website'); return value; } },
+            store: { get(key) { if (key === 'server') return 'original'; assert.equal(key, 'auto_verify_website'); return value; } },
             fetch() { posts++; return reply(cf, 403); },
             fetchBrowser: () => reply(page),
             verifyWebsite() { assert.fail('manual verification only'); }
         });
-        assert.equal(s.getSettings()[1].defaultValue, 'true');
+        assert.equal(s.getSettings().find(row => row.id === 'auto_verify_website').defaultValue, 'true');
         await assert.rejects(s.testConnection(), /Verify Website/);
         await s.completeSettingAction('verify_website');
         page = rendered;
@@ -296,4 +296,152 @@ test('resolution attaches session only to a supported server file, never to sear
         await assert.rejects(s.resolve({url}), /supported reader file/);
     }
     assert.deepEqual(urls, [rows[0].url]);
+});
+
+const mirror = 'https://server.elsci.one';
+const mirrorRoot = mirror + root;
+const mirrorFolder = mirror + folder;
+const mirrorFile = mirror + file;
+const folderPage = (rows) => '<ul id="items"><li><a href="#">Name</a></li>' +
+    '<li class="item folder-parent"><a href="/">Parent</a></li>' + rows + '</ul>';
+const mirrorIndex = folderPage('<li class="item folder"><a href="' + folder + '">Sample Story</a></li>');
+const mirrorFiles = folderPage(['epub', 'pdf', 'cbz', 'cbr'].map(ext =>
+    '<li class="item file"><a href="' + folder + 'Volume%2001.' + ext + '">Volume</a></li>'
+).join('') + '<li class="item file"><a href="https://elsewhere.example/Books/a.pdf">Foreign</a></li>');
+function mirrorSource(api = {}) {
+    return source({
+        store: {get(key) { assert.equal(key, 'server'); return 'mirror'; }},
+        fetch() { assert.fail('mirror uses the rendered folder'); },
+        verifyWebsite() { assert.fail('mirror never prompts'); },
+        getBrowserSessionHeaders() { assert.fail('mirror credentials must stay in the browser'); },
+        ...api,
+    });
+}
+
+test('server settings keep existing users on the original and expose each site separately', async () => {
+    for (const choice of [undefined, 'original', 'unknown']) {
+        const s = source({fetch: listing, store: {get: async () => choice}});
+        const settings = Object.fromEntries(s.getSettings().map(row => [row.id, row]));
+        assert.equal(settings.server.defaultValue, 'original');
+        assert.deepEqual(Array.from(settings.server.options, o => o.value), ['original', 'mirror']);
+        assert.equal(settings.verify_website.url, rootUrl);
+        assert.equal(settings.connect_mirror.url, mirrorRoot);
+        assert.equal(await s.testConnection(), true);
+    }
+});
+
+test('mirror renders h5ai folders silently and keeps every format in the browser session', async () => {
+    const calls = [];
+    const signal = new AbortController().signal;
+    const s = mirrorSource({
+        fetchBrowser(url, opts) {
+            calls.push(url);
+            assert.ok(url.startsWith(mirror + '/'));
+            assert.equal(opts.signal, signal);
+            assert.equal(opts.browserUserAgent, 'mobile');
+            assert.equal(opts.headers['X-Cinder-Suppress-Interactive'], '1');
+            const wait = opts.headers['X-Cinder-Wait-For-Selector'];
+            assert.ok(wait.includes('.item.folder') && wait.includes('.item.file'));
+            if (url === mirrorRoot) return reply(mirrorIndex);
+            if (url === mirrorFolder) return reply(mirrorFiles);
+            return reply(folderPage('<li>Empty folder</li>'));
+        },
+    });
+    const rows = await s.searchDownloads('sample story', 0, {}, {signal});
+    assert.deepEqual(Array.from(rows, x => x.format), ['epub', 'pdf', 'cbz', 'cbr']);
+    assert.deepEqual(calls.slice(0, 2), [mirrorRoot, mirrorFolder]);
+    const before = calls.length;
+    for (const row of rows) {
+        assert.ok(row.url.startsWith(mirrorFolder));
+        const d = await s.resolve(row, {signal});
+        assert.equal(d.url, row.url);
+        assert.equal(d.headers.Referer, mirrorFolder);
+        assert.equal(d.headers.Cookie, undefined);
+        assert.equal(d.headers['User-Agent'], undefined);
+        assert.deepEqual({...d.downloadRequest}, {method: 'GET', useBrowser: true});
+    }
+    assert.equal(calls.length, before, 'no extra network trip for a warm download');
+});
+
+test('a mirror refusal or challenge stops once without opening verification, changing hosts or caching the error', async () => {
+    for (const [page, error] of [
+        [reply(forbidden), /403 Forbidden/],
+        [reply('<title>Access Forbidden - 403</title>'), /403 Forbidden/],
+        [reply('', 403), /403 Forbidden/],
+        [reply(cf), /Open Mirror/],
+        [reply(anubis), /Open Mirror/],
+        [reply(denied), /blocked/],
+        [reply('', 429), /429/],
+        [reply(folderPage('')), /readable folder/],
+        [reply('<html><a href="Books/">Books</a><a href="Manga/">Manga</a></html>'), /readable folder/],
+    ]) {
+        let count = 0, verified = 0;
+        const s = mirrorSource({
+            fetchBrowser(url) { assert.equal(url, mirrorRoot); return ++count === 1 ? page : reply(mirrorIndex); },
+            verifyWebsite() { verified++; return reply(mirrorIndex); },
+        });
+        await assert.rejects(s.search('sample'), error);
+        assert.equal(count, 1);
+        assert.equal(verified, 0);
+        assert.equal(await s.testConnection(), true);
+    }
+    await assert.rejects(mirrorSource().testConnection(), /browser/);
+});
+
+test('switching servers mid-search preserves the origin, stable IDs and separate caches for saved downloads', async () => {
+    let choice = 'mirror', browserCalls = 0, sessions = [];
+    const s = source({
+        store: {get() { return choice; }},
+        fetch: listing,
+        fetchBrowser(url) {
+            browserCalls++;
+            choice = 'original';
+            if (url === mirrorRoot) return reply(mirrorIndex);
+            if (url === mirrorFolder) return reply(mirrorFiles);
+            return reply(folderPage('<li>Empty folder</li>'));
+        },
+        getBrowserSessionHeaders(url) { sessions.push(url); return {Cookie:'original=fixture'}; },
+    });
+    const [copy] = await s.search('sample');
+    const [old] = await s.search('sample');
+    assert.equal(copy.url, mirrorFile);
+    assert.equal(old.url, home.slice(0, -1) + file);
+    assert.equal(copy.id, old.id);
+    const n = browserCalls;
+    await s.completeSettingAction('verify_website');
+    assert.equal((await s.resolve(copy)).downloadRequest.useBrowser, true);
+    assert.equal(browserCalls, n);
+    choice = 'mirror';
+    const d = await s.resolve(old);
+    assert.equal(d.headers.Cookie, 'original=fixture');
+    assert.equal(d.downloadRequest, undefined);
+    assert.deepEqual(sessions, [old.url]);
+    await s.completeSettingAction('connect_mirror');
+    assert.equal((await s.resolve(copy)).url, mirrorFile);
+    assert.equal(browserCalls, n + 1);
+});
+
+test('cold mirror transfers check just the selected parent and reject substituted or missing files', async () => {
+    const calls = [];
+    const s = mirrorSource({fetchBrowser(url) { calls.push(url); return reply(mirrorFiles); }});
+    for (const url of ['https://server.elsci.one.evil.example' + file, 'https://server.elsci.one@evil.example' + file,
+        mirror + '/Books/%2E%2E/' + file, mirror + '/Books/other.epub', mirror + '/Books/a%2Fb.epub']) {
+        await assert.rejects(s.resolve({url, extra:{href:file}}), /supported reader file/);
+    }
+    assert.deepEqual(calls, []);
+    await assert.rejects(s.resolve({url:mirrorFolder + 'No%20Longer%20Here.epub'}), /no longer listed/);
+    assert.equal((await s.resolve({url:mirrorFile})).fileName, 'Volume 01.epub');
+    assert.deepEqual(calls, [mirrorFolder]);
+    const blocked = mirrorSource({fetchBrowser: () => reply(forbidden)});
+    await assert.rejects(blocked.resolve({url:mirrorFile}), /403 Forbidden/);
+});
+
+test('cancelling a mirror lookup or a stale download never queues a transfer', async () => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    let calls = 0;
+    const s = mirrorSource({fetchBrowser() { calls++; controller.abort(); return reply(mirrorFiles); }});
+    await assert.rejects(s.resolve({url:mirrorFile}, {signal}), {name:'AbortError'});
+    await assert.rejects(s.search('sample', 0, {}, {signal}), {name:'AbortError'});
+    assert.equal(calls, 1);
 });
