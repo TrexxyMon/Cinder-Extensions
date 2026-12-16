@@ -1,26 +1,30 @@
 # GetComics
 
-In Cinder, [add the public Cinder Reader Extensions catalog](../README.md#how-to-install), then find **GetComics** under **Comics** and install it.
+In Cinder, [add the public Cinder Reader Extensions catalog](../README.md#how-to-install), then find **GetComics** under **Comics**. If you installed the testing version, keep it installed, refresh both repositories and update GetComics in place. Version `0.2.0-cinder` keeps the extension ID, existing post IDs and **Prefer Pixeldrain** setting.
 
-Search for a comic or browse **Latest Comics**, **DC Comics**, **Marvel Comics**, and **Other Comics**. Choose a release and download it to read in Cinder. Each result is a single release, such as an individual issue, a trade paperback or an omnibus.
+## Download one issue or a set
 
-## Updating from the testing catalog
+1. Search GetComics for a title such as `Action Comics 1938`. You can also paste a GetComics release URL. The search result represents the original post.
+2. Open the result. Cinder calls the issue list **Chapters**. A single release has one entry. For a collection, wait for its available issues to load. Choose **Oldest** to start near issue #1.
+3. Use the download icon for one issue. For a batch, tap **Select**, choose individual issues or **Select All**, then tap **Download Selected**.
+4. Open the downloaded issue to read it. A **Read Online** link on GetComics may lead to another website. This extension does not stream page images.
 
-Keep GetComics installed. Add the public catalog if needed, refresh both repositories, then open **Updates** and update GetComics to `0.1.1-cinder` or later. The extension ID, comic IDs and **Prefer Pixeldrain** setting are unchanged.
+**Select All** queues the listed issues separately. It can use several gigabytes. Check the list before starting a large batch. Missing or unsupported files can leave gaps in a run.
 
-## Downloads
+## CBR on older Cinder builds
 
-The extension checks the selected post again when you start a download. It tries the direct file first, then Pixeldrain if the first link cannot be resolved. Cinder handles the actual transfer and import. You don't need a debrid account.
+Updated builds with CBR chapter support list RAR-based comic issues alongside CBZ and PDF. Cinder 1.2.4 supports CBR through its regular file importer. To use that importer, open **Extensions → GetComics → Settings**, enable **Direct Downloads** and save. Run a new search, including the issue number for a collection, for example `Action Comics 1938 #200`. Choose the matching file and tap **Download**. Standalone releases use their usual search titles. Turn the setting off and search again to return to the issue list.
 
-If the transfer starts but fails, enable **Prefer Pixeldrain** in the extension settings and try the release again. This only changes the order when both hosts are available. Pixeldrain's limits still apply.
+Direct Downloads handles one release at a time. It does not unpack a multi-book RAR as one issue. Settings apply to the whole source. Downloads already in the queue retain their original file IDs.
 
-## Limits
+## Sources and limits
 
-- Supported file types are CBZ, CBR and PDF. Availability depends on the host returning a usable file name and response.
-- Weekly packs, issue ranges and split releases are excluded or flagged. A ZIP or RAR may contain several separate books, and Cinder's single-download importer could import only the first one.
-- A listing may have only unsupported hosts. The extension skips ads, comments, online reader buttons and torrent links.
-- Search and browsing use the site's public listings. A site challenge or file host restriction can still prevent access.
+- Single releases use a direct download or Pixeldrain. Enable **Prefer Pixeldrain** to try that mirror first. No debrid account is needed.
+- Collections use numbered files from public MediaFire folders linked on the release page. For a single folder link the extension also checks its immediate subfolders. It skips duplicate scans of the same issue and keeps Annuals separate.
+- On Cinder 1.2.4, **Select All** includes CBZ and PDF only. For individual CBR downloads use the setting above.
+- Weekly packs stay hidden. The extension never imports a multi-book ZIP or RAR as an individual issue. For unavailable releases choose **Extensions → GetComics → Open Website**.
+- Folder access and downloads depend on the site and file host. A removed file, rate limit or verification screen can prevent access.
 
 ## Testing
 
-Run `node --test tests/getcomics.test.cjs` with a sibling Cinder checkout or set `CINDER_APP` to its location. The offline tests use Cinder's HTML parser and simulated responses. They cover listing markup, pagination, file selection, cancellation and unsupported posts.
+Run `node --test tests/getcomics.test.cjs` with a sibling Cinder checkout or set `CINDER_APP` to its location. The tests use Cinder’s HTML parser and simulated host responses.

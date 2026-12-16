@@ -55,7 +55,7 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **Luminare Translations** | Books/Webnovels | Search public light novels, load rich metadata and covers, and build available chapters with illustrations into EPUB. No debrid required. |
 | **BronsTL** | Books/Webnovels | Search public light novels, load metadata and covers, and build available chapters with illustrations into EPUB. No debrid required. |
 | **Literotica** | Webnovels | Search adult fiction and build public stories into EPUB on device. No debrid required. |
-| **[GetComics](docs/getcomics.md)** | Comics | Browse and download individual issues and collected editions for offline reading. Supports CBZ, CBR and PDF through direct links or Pixeldrain. No debrid required. |
+| **[GetComics](docs/getcomics.md)** | Comics | Open a release to download one, several or all listed issues for offline reading. No debrid required. |
 | **ReadComicsOnline** | Comics | Search, read, and download comics from ReadComicsOnline. |
 | **ReadAllComics** | Comics | Search and read western comics with chaptered image pages. No debrid required. |
 | **WeebCentral** | Manga | Search, read, and download manga from WeebCentral. Credit to Theoenogo for building this extension. |
@@ -72,13 +72,14 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 
 ### GetComics
 
-Browse **Latest Comics**, **DC Comics**, **Marvel Comics** and **Other Comics**.
-Choose a single-file release. If a transfer fails after it starts, enable
-**Prefer Pixeldrain** in the extension settings and retry.
+Search for `Action Comics 1938` and open the collection. Use the download icon
+for one issue, or **Select → Select All → Download Selected** to queue all
+available issues. Single releases have one entry. Download before reading.
+On Cinder 1.2.4, turn on **Direct Downloads** in GetComics settings and search
+again with an issue number to get a CBR. [More download options](docs/getcomics.md).
 
-If you installed GetComics from the testing catalog, refresh both repositories
-and [update in place](docs/getcomics.md#updating-from-the-testing-catalog) to
-`0.1.1-cinder` or later. Keep your existing installation.
+If you installed GetComics from the testing catalog, keep it installed and
+refresh both repositories to update in place to `0.2.0-cinder` or later.
 
 ### I Am Going To Read
 
