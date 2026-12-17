@@ -157,6 +157,20 @@
                            "minCinderVersion": "1.2.4"
                        },
                        {
+                           "id": "welib",
+                           "name": "WeLib",
+                           "version": "0.1.2-cinder",
+                           "description": "Search WeLib and browse popular EPUB and PDF books. Free downloads have a countdown and may require verification or sign-in.",
+                           "language": "Multilingual",
+                           "contentType": "books",
+                           "contentTypes": ["ebook"],
+                           "excludeFromDefaultMetadataProviders": true,
+                           "debridSupport": "none",
+                           "browser": { "startUrl": "https://welib.gl/", "userAgent": "mobile" },
+                           "capabilities": { "search": true, "searchDownloads": true, "discover": true, "resolve": true, "resolveOnDownload": true, "download": false, "manga": false },
+                           "scriptUrl": "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/c71b532dffbef5142c94baf76f379347c0716e0c/welib.js"
+                       },
+                       {
                            "id":  "mayberry",
                            "name":  "Mayberry",
                            "version":  "0.1.5-cinder",

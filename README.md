@@ -38,6 +38,7 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **MangaK** | Manga | Read manga, manhwa, and manhua from MangaK. No debrid required. |
 | **MangaKakalot** | Manga | Read manga, manhwa, and manhua from MangaKakalot. No debrid required. |
 | **[I Am Going To Read Ebooks](docs/iamgoingtoread.md#ebooks)** | Books | Browse and download EPUB and PDF editions from the shared shelf. No debrid required. |
+| **[WeLib](docs/welib.md)** | Books | Search for EPUB and PDF editions or browse popular books. Free downloads have a countdown and may require verification or sign-in. No debrid required. |
 | **OPDS Catalog** | Books | Connect to your OPDS-compatible server, including Komga, Kavita, Calibre-web, and COPS. |
 | **Anna's Archive** | Books | On-device search and direct downloads, with optional TorBox resolution without a supporter key. |
 | **Z-Library** | Books | Anonymous search and account downloads with automatic API mirror fallback, optional session keys, language/format preferences, and discovery shelves. Created by Stick. |
@@ -69,6 +70,15 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **BatCave** | Comics | Search and discover western comics, browse issue lists, and stream chapter pages. No debrid required. |
 | **Sway Translations** | Web & Light Novels | Search WordPress novel pages for EPUB/PDF downloads. |
 | **BBato** | Manga | Read manga, manhwa, and manhua from BBato. |
+
+### WeLib
+
+Search WeLib directly or use **Search Downloads** on an Apple Books detail page.
+Check the author and format, then choose an edition and complete any human check
+in Cinder. See [WeLib downloads and sign-in](docs/welib.md) for help.
+
+If you installed WeLib from the testing catalog, keep it installed. Refresh both
+repositories and open **Updates** to get `0.1.2-cinder` or later.
 
 ### GetComics
 
