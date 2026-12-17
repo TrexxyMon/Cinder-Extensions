@@ -17,7 +17,7 @@ It builds on the `2.1.16` user verification flow on hosts exposing `verifyWebsit
 - Successful sessions are reused. An expired session can request verification
   again; the window closes only after actual search access, not a puzzle callback.
 
-Refresh the extension catalogue and update **Anna's Archive** to `2.1.17`.
+Anna's Archive is no longer listed in the public catalog. These notes describe existing installations.
 **Automatic opening requires the corresponding Cinder app update as well.**
 There is no paid service, puzzle solver, or new native dependency.
 

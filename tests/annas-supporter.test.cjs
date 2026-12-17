@@ -247,9 +247,8 @@ test('switching back to Direct restores the existing supporter route immediately
 	assert.equal(h.requests.length, 2);
 });
 
-test('release manifest and script versions agree without raising minimum app version', () => {
-	const entry = JSON.parse(fs.readFileSync(path.join(root, 'repo.json'), 'utf8')).extensions
-		.find(item => item.id === 'annas-archive-slow');
-	assert.equal(entry.version, harness().source.version);
-	assert.equal(entry.minCinderVersion, '1.0.0');
+test("Anna's Archive is absent from the public catalog, including script aliases", () => {
+	const { extensions } = JSON.parse(fs.readFileSync(path.join(root, 'repo.json'), 'utf8'));
+	assert.equal(extensions.some(item => item.id === 'annas-archive-slow' ||
+		/anna['’]?s archive/i.test(item.name) || /\/annas_archive\.js(?:[?#]|$)/i.test(item.scriptUrl)), false);
 });

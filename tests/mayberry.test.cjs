@@ -27,19 +27,18 @@ function response() {
  return {status:200, data:JSON.stringify({metadata:{title:'Mayberry'}, publications:[publication()]})};
 }
 
-test('Mayberry public manifest preserves identity, category and backwards-compatible minimum version', () => {
+test('Mayberry is absent from the public catalog, including script aliases', () => {
  const manifest = JSON.parse(readFileSync(path.join(root, 'repo.json'), 'utf8'));
- const entries = manifest.extensions.filter(entry => entry.id === 'mayberry');
- assert.equal(entries.length, 1);
- const meta = entries[0];
+ assert.equal(manifest.extensions.some(entry => entry.id === 'mayberry' ||
+  /mayberry/i.test(entry.name) || /\/mayberry\.js(?:[?#]|$)/i.test(entry.scriptUrl)), false);
+});
+
+test('the archived Mayberry script preserves identity, category and capabilities for existing installs', () => {
  const source = loadSource(async () => {throw Error('Unexpected network call');});
- assert.equal(meta.version, '0.1.5-cinder');
- for(const field of ['id', 'name', 'version', 'description', 'language', 'contentType', 'excludeFromDefaultMetadataProviders']) assert.equal(meta[field], source[field]);
- assert.deepEqual(meta.contentTypes, plain(source.contentTypes));
- assert.equal(meta.contentType, 'books');
- assert.deepEqual(meta.contentTypes, ['ebook']);
- assert.equal(meta.minCinderVersion, '1.1.0');
- assert.match(meta.scriptUrl, /^https:\/\/cdn\.jsdelivr\.net\/gh\/TrexxyMon\/Cinder-Extensions@[0-9a-f]{40}\/mayberry\.js$/);
+ assert.equal(source.id, 'mayberry');
+ assert.equal(source.version, '0.1.5-cinder');
+ assert.equal(source.contentType, 'books');
+ assert.deepEqual(plain(source.contentTypes), ['ebook']);
  assert.equal(source.capabilities.searchDownloads, true);
  assert.equal(source.capabilities.download, true);
  assert.equal(source.capabilities.resolve, true);

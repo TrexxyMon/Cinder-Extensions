@@ -171,20 +171,6 @@
                            "scriptUrl": "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/c71b532dffbef5142c94baf76f379347c0716e0c/welib.js"
                        },
                        {
-                           "id":  "mayberry",
-                           "name":  "Mayberry",
-                           "version":  "0.1.5-cinder",
-                           "description":  "Search and download EPUB books from the federated Mayberry library network.",
-                           "language":  "Multilingual",
-                           "contentType":  "books",
-                           "scriptUrl":  "https://cdn.jsdelivr.net/gh/TrexxyMon/Cinder-Extensions@f937479bae49614f7ec4eaa10aec48060bb2da16/mayberry.js",
-                           "minCinderVersion":  "1.1.0",
-                           "contentTypes":  [
-                                                "ebook"
-                                            ],
-                           "excludeFromDefaultMetadataProviders":  true
-                       },
-                       {
                            "id":  "bookracy",
                            "name":  "Bookracy",
                            "version":  "0.1.2-cinder",
@@ -583,24 +569,6 @@
                                                    "manhwa",
                                                    "manhua"
                                                ]
-                       },
-                       {
-                           "id":  "annas-archive-slow",
-                           "name":  "Anna\u0027s Archive",
-                           "version":  "2.1.17",
-                           "description":  "Anna\u0027s Archive downloads with on-device search, direct downloads, and optional TorBox resolution.",
-                           "language":  "English",
-                           "contentType":  "books",
-                           "scriptUrl":  "https://cdn.jsdelivr.net/gh/TrexxyMon/Cinder-Extensions@1ba8a95653474f9a9ba19219a4759a5f0ab8b9ac/annas_archive.js",
-                           "browser":  {
-                                           "startUrl":  "https://annas-archive.gd/search?q=test",
-                                           "userAgent":  "mobile"
-                                       },
-                           "minCinderVersion":  "1.0.0",
-                           "contentTypes":  [
-                                                "ebook"
-                                            ],
-                           "excludeFromDefaultMetadataProviders":  true
                        },
                        {
                            "id":  "zlibrary",

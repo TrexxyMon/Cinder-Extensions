@@ -40,11 +40,9 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **[I Am Going To Read Ebooks](docs/iamgoingtoread.md#ebooks)** | Books | Browse and download EPUB and PDF editions from the shared shelf. No debrid required. |
 | **[WeLib](docs/welib.md)** | Books | Search for EPUB and PDF editions or browse popular books. Free downloads have a countdown and may require verification or sign-in. No debrid required. |
 | **OPDS Catalog** | Books | Connect to your OPDS-compatible server, including Komga, Kavita, Calibre-web, and COPS. |
-| **Anna's Archive** | Books | On-device search and direct downloads, with optional TorBox resolution without a supporter key. |
 | **Z-Library** | Books | Anonymous search and account downloads with automatic API mirror fallback, optional session keys, language/format preferences, and discovery shelves. Created by Stick. |
 | **Bookracy** | Books | Search and download ebooks, comics, and manga from Bookracy's open library API. |
 | **LibGen** | Books | Direct download-source extension with on-device link resolution. |
-| **Mayberry** | Books | Search and download books from the federated Mayberry library network, with covers, metadata, and New Releases, New Arrivals, and Top Reads discovery shelves. |
 | **ElScione Server** | Web & Light Novels/Manga | Search by series for EPUB, PDF, CBZ, and CBR files. The original server is the default. If verification repeats, turn off **Automatically Open Verification**, save, then use **Verify Website**. To try the mirror, select **Open Mirror** in ElScione settings. If you see book folders, choose **server.elsci.one** under **Server**, save and search again. The mirror uses Cinder’s browser without an automatic verification prompt. A **403 Forbidden** means access was refused. |
 | **OceanofPDF** | Books | OceanofPDF-first search with EPUB/PDF results, browser checks when possible, Verify Website for required interactive checks, signed downloads with matching browser identity and scoped clearance, and ReadRobe as a fallback only. |
 | **Royal Road** | Webnovels | Search chaptered fiction from Royal Road and package it into EPUB for reading in Cinder. |
@@ -135,33 +133,6 @@ still filter out some correct short release titles; the accompanying Cinder fix
 corrects that ranking and sends the clean work title first. Source titles and
 download identities remain unchanged.
 
-### Anna's Archive download method
-
-Version `2.1.15` improves automatic search recovery. It tries the three official
-mirrors within one deadline, runs the website's browser check automatically when
-needed, and reuses the working browser session. Overlapping searches share that
-check. Manual **Verify Website** remains a fallback if the site requires human
-interaction or refuses the automatic attempt. See [search reliability](docs/annas-archive.md)
-for behavior, validation, and limitations. No new Cinder build is needed.
-
-Direct download remains the default. Set **Download Method → TorBox (no supporter
-key needed)** in the extension's settings to let the TorBox account connected in
-Cinder resolve the book's Anna's Archive page. A personal AA supporter key is not
-required or read in TorBox mode. The optional supporter key still works separately
-for fast **Direct** downloads. No TorBox key is entered in the extension.
-
-Search and browser verification still happen on your device. TorBox mode requires
-a connected TorBox account with WebDL access and depends on TorBox's host support.
-It does not silently switch providers or download the book's HTML page as a file.
-If unavailable, switch back to **Direct**. Existing app routing fields are reused;
-ordinary Direct downloads and users who leave the setting off are unchanged.
-
-TorBox [announced its own Anna's Archive downloader](https://feedback.torbox.app/changelog/v70)
-and [added .gl support](https://feedback.torbox.app/changelog/v84). As of October 22,
-2026, its [live host list](https://api.torbox.app/v1/api/webdl/hosters) marks Anna's
-Archive disabled due to CAPTCHA. This extension option cannot fix that upstream
-outage or guarantee successful downloads while the host is disabled.
-
 ### Z-Library connection and fallback settings
 
 Version 1.3.1 keeps existing saved domains, language preferences, credentials,
@@ -211,12 +182,6 @@ If you installed MagazineLib from the private testing catalog, refresh both
 repositories and update MagazineLib from this catalog. The extension and
 issue IDs carry over. You can select it as your default under **Settings →
 Metadata Providers → Magazines**.
-
-### Mayberry migration
-
-Mayberry `0.1.3-cinder` supports the catalog's sign-in requirement. Enter your Mayberry User ID in the extension settings, then select **Test Connection**. Cinder stores the ID securely on your device and uses it for Mayberry catalog requests and downloads.
-
-If you installed it from the testing repository, keep this public repository added, refresh your repositories, and update Mayberry. If an older Cinder version does not offer a cross-repository update, select Mayberry in this repository and install/update it without uninstalling first. The extension ID and book IDs are unchanged.
 
 ## Building Extensions
 
