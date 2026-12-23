@@ -241,6 +241,138 @@ test('public discovery and signed-in shelf identities remain unchanged', async t
   const before = h.apiCalls().length; assert.equal((await h.source.getDiscoverItems('populaires', 2)).length, 0); assert.equal(h.apiCalls().length, before);
   await h.source.getDiscoverItems('enregistres', 2); assert.match(h.apiCalls().at(-1).url, /page=2&limit=30/);
 });
+const listIndex = '/papi/booklist/current-user/0';
+const listPage = '/papi/booklist/527/get-books/';
+const signedIn = { user_id: '42', user_key: 'reader-key' };
+const listReply = (list = [{ id: 527, title: 'On my shelf' }]) => json({ success: 1, list });
+const sectionIds = async h => plain(await h.source.getDiscoverSections()).map(s => s.id);
+const standard = ['populaires', 'recommandes', 'enregistres', 'telecharges'];
+
+test('personal lists appear by name after My Z-Library and keep stable IDs across renames', async t => {
+  let lists = [{ id: 527, title: '  Read\n later 📚 ', description: 'private description', user_id: 'private owner' },
+    { id: '722', title: '日本語', books_count: 0 }, { id: 527, title: 'duplicate' }, null,
+    { id: '1/../2', title: 'invalid' }, { id: 0, title: 'invalid' }, { id: 818, title: ' ' }];
+  const h = harness(t, { secrets: signedIn, fetch: async url => url.endsWith(listIndex) ? listReply(lists) : good() });
+  const sections = plain(await h.source.getDiscoverSections());
+  assert.deepEqual(sections.map(s => s.id), [...standard.slice(0, 3), 'booklist:527', 'booklist:722', 'booklist:818', standard[3]]);
+  assert.deepEqual(sections.slice(3, 6).map(s => s.title), ['Read later 📚', '日本語', 'Untitled list']);
+  assert.equal(sections[3].type, 'other');
+  assert.doesNotMatch(JSON.stringify([sections, h.writes, h.logs]), /private description|private owner|reader-key/);
+  assert.equal(h.apiCalls().length, 1);
+  const { url, options } = h.apiCalls()[0];
+  assert.equal(url, primary + listIndex);
+  assert.equal(options.method, 'GET');
+  assert.equal(options.headers.Cookie, 'remix_userid=42; remix_userkey=reader-key');
+  assert.equal(options.headers.source, undefined);
+  lists = [{ id: '527', title: 'Renamed' }];
+  assert.equal((await h.source.getDiscoverSections()).find(s => s.id === 'booklist:527').title, 'Renamed');
+  await h.source.getDiscoverItems('enregistres', 1);
+  assert.equal(h.apiCalls().at(-1).url, primary + '/eapi/user/book/saved?page=1&limit=30&order=saved_date');
+});
+
+test('My Z-Library loads saved books independently, including after a rejected session', async t => {
+  const newer = { ...book, id: 456, title: 'Newest' };
+  const h = harness(t, { ...account, secrets: { ...account.secrets, ...signedIn }, fetch: async (url, options) => {
+    if (url.endsWith('/login')) return login();
+    return options.headers.Cookie.includes('new-key')
+      ? json({ success: 1, books: [newer, { book, note: 'private' }] }) : denied();
+  } });
+  const rows = await h.source.getDiscoverItems('enregistres', 1);
+  assert.deepEqual(plain(rows), plain(h.source._versResultats([newer, book])));
+  const path = '/eapi/user/book/saved?page=1&limit=30&order=saved_date';
+  assert.deepEqual(h.apiCalls().map(c => c.url.slice(primary.length)), [path, '/eapi/user/login', path]);
+});
+
+test('a signed-out browse never loads private lists, even for previously selected sections', async t => {
+  const h = harness(t, account);
+  assert.deepEqual(await sectionIds(h), ['populaires']);
+  assert.equal((await h.source.getDiscoverItems('booklist:527', 1)).length, 0);
+  assert.equal(h.calls.length, 0);
+});
+
+test('each personal list uses a read-only empty POST, unwraps normal books and stops at its last page', async t => {
+  const h = harness(t, { values: { remix_userid: '42' }, secrets: { remix_userkey: 'manual-key' }, fetch: async url => {
+    if (url.endsWith(listIndex)) return listReply();
+    const current = Number(url.slice(-1));
+    return json({ success: 1, books: [null, { book: null }, { book: { title: 'invalid' } },
+      { id: 444, book: { ...book, id: 122 + current }, note: 'private note' }], pagination: { current, total_pages: 2 } });
+  } });
+  await h.source.getDiscoverSections();
+  for (const page of [1, 2]) {
+    const rows = plain(await h.source.getDiscoverItems('booklist:527', page));
+    assert.deepEqual(rows, plain(h.source._versResultats([{ ...book, id: 122 + page }])));
+    const { url, options } = h.apiCalls().at(-1);
+    assert.equal(url, primary + listPage + page);
+    assert.equal(options.method, 'POST');
+    assert.equal(options.body, '');
+    assert.equal(options.headers.Cookie, 'remix_userid=42; remix_userkey=manual-key');
+    assert.equal(options.headers.source, undefined);
+    assert.doesNotMatch(JSON.stringify([rows, h.writes, h.logs]), /private note|manual-key/);
+  }
+  assert.equal((await h.source.getDiscoverItems('booklist:527', 3)).length, 0);
+  assert.equal(h.apiCalls().length, 3);
+});
+
+test('a restored list button checks membership, guards invalid paths and rejects repeated pages', async t => {
+  const h = harness(t, { secrets: signedIn, fetch: async url => url.endsWith(listIndex) ? listReply()
+    : json({ success: 1, books: [{ book }], pagination: { current: 1 } }) });
+  for (const id of ['booklist:../1', 'booklist:0', 'booklist:527?x=1', 'booklist:527/foo']) {
+    assert.equal((await h.source.getDiscoverItems(id, 1)).length, 0);
+  }
+  assert.equal(h.calls.length, 0);
+  assert.equal((await h.source.getDiscoverItems('booklist:527', 1)).length, 1);
+  assert.equal((await h.source.getDiscoverItems('booklist:527', 2)).length, 0);
+  h.secure.set('user_id', '99');
+  h.cinder.fetch = async url => { assert.ok(url.endsWith(listIndex)); return listReply([]); };
+  assert.equal((await h.source.getDiscoverItems('booklist:527', 1)).length, 0);
+});
+
+test('an expired saved session is renewed once for the private list index', async t => {
+  const h = harness(t, { ...account, secrets: { ...account.secrets, ...signedIn }, fetch: async (url, options) =>
+    url.endsWith('/login') ? login() : options.headers.Cookie.includes('new-key') ? listReply() : denied() });
+  assert.ok((await sectionIds(h)).includes('booklist:527'));
+  assert.deepEqual(h.apiCalls().map(c => c.url.slice(primary.length)), [listIndex, '/eapi/user/login', listIndex]);
+});
+
+test('a private list page retries the same page on expiry and respects a final next=false', async t => {
+  const h = harness(t, { ...account, secrets: { ...account.secrets, ...signedIn }, fetch: async (url, options) => {
+    if (url.endsWith(listIndex)) return listReply();
+    if (url.endsWith('/login')) return login();
+    return options.headers.Cookie.includes('new-key')
+      ? json({ success: 1, books: [{ book }], pagination: { current: '2', next: false } }) : denied(401);
+  } });
+  await h.source.getDiscoverSections();
+  assert.equal((await h.source.getDiscoverItems('booklist:527', 2))[0].id, 'zlibrary:123');
+  assert.equal((await h.source.getDiscoverItems('booklist:527', 3)).length, 0);
+  assert.deepEqual(h.apiCalls().map(c => c.url.slice(primary.length)), [listIndex, listPage + '2', '/eapi/user/login', listPage + '2']);
+});
+
+for (const switchAt of ['list index', 'book page']) {
+  test('discards private data when the account changes during the ' + switchAt, async t => {
+    const h = harness(t, { secrets: signedIn, fetch: async url => {
+      const index = url.endsWith(listIndex);
+      if (index === (switchAt === 'list index')) h.secure.set('user_id', '43');
+      return index ? listReply() : json({ success: 1, books: [{ book }] });
+    } });
+    const ids = await sectionIds(h);
+    if (switchAt === 'list index') assert.deepEqual(ids, standard);
+    else assert.equal((await h.source.getDiscoverItems('booklist:527')).length, 0);
+  });
+}
+
+test('an unavailable, empty or slow list index never takes down the original browse buttons', async t => {
+  let now = 0;
+  for (const reply of [listReply([]), good(), json({ success: 1, list: {} }), challenge(), json({}, 429), new Error('offline'), 'slow']) {
+    const h = harness(t, { values: { automatic_mirrors: false }, secrets: signedIn, clock: () => now, fetch: async () => {
+      if (reply === 'slow') { now += 9000; return listReply(); }
+      if (reply instanceof Error) throw reply;
+      return reply;
+    } });
+    assert.deepEqual(await sectionIds(h), standard);
+    assert.equal(h.apiCalls().length, 1);
+  }
+});
+
 test('pasted session key is read only from secure storage and bypasses password login', async t => {
   const h = harness(t, { values: { remix_userid: '42' }, secrets: { remix_userkey: 'secret-key' } });
   const result = await h.source.resolve(item);

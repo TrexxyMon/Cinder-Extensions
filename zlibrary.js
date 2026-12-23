@@ -7,7 +7,7 @@ var Zlibrary = {};
 
 Zlibrary.id = "zlibrary";
 Zlibrary.name = "Z-Library";
-Zlibrary.version = "1.3.2";
+Zlibrary.version = "1.3.3";
 Zlibrary.icon = "book-outline";
 Zlibrary.description = "Search, discover, and download ebooks through your Z-Library account.";
 
@@ -238,7 +238,8 @@ Zlibrary._isRateLimited = function (data) {
 };
 Zlibrary._isAuthError = function (data, operation) {
   var message = this._errorText(data);
-  return (operation === "search" && /^access denied[.!]?$/i.test(message.trim())) ||
+  var accountRead = ["search", "My Z-Library", "booklists", "booklist books"].indexOf(operation) >= 0;
+  return (accountRead && /^access denied[.!]?$/i.test(message.trim())) ||
     /auth|session|unauthor|log.?in|sign.?in|user.{0,12}(?:invalid|expired|not found)/i.test(message);
 };
 Zlibrary._loginUser = function (data) {
@@ -279,6 +280,8 @@ Zlibrary._validate = function (data, operation) {
     throw this._error("api", "Z-Library rejected the " + operation + " request.");
   }
   var valid = operation === "download link" ? Number(data.success) === 1 && data.file
+    : operation === "booklists" ? Array.isArray(data.list)
+    : operation === "booklist books" ? Array.isArray(data.books)
     : Array.isArray(data.books) || Array.isArray(data.results) || data.exactMatch && Array.isArray(data.exactMatch.books);
   if (!valid) throw this._error("mirror", "Z-Library returned an unexpected API response (" + operation + ").");
   return data;
@@ -574,7 +577,11 @@ Zlibrary._books = function (data) {
 };
 Zlibrary._livres = async function (path, label, session, context) {
   var reply = await this._api(path, { method: "GET", headers: this._headers(session) }, label, context);
-  return this._versResultats(this._books(reply.data));
+  var books = this._books(reply.data);
+  if (label === "My Z-Library") {
+    books = books.map(function (entry) { return entry && entry.book !== undefined ? entry.book : entry; });
+  }
+  return this._versResultats(books);
 };
 Zlibrary.search = function (query, page, selections, options) {
   var self = this, q = String(query || "").trim();
@@ -615,13 +622,85 @@ Zlibrary.search = function (query, page, selections, options) {
   });
 };
 
+// Personal booklists use the website's read-only PAPI routes, separate from
+// EAPI saved books. Only a list's ID and display name belong in Cinder's UI.
+Zlibrary._loadBooklists = async function (session, context) {
+  var reply = await this._api("/papi/booklist/current-user/0",
+    { method: "GET", headers: this._headers(session) }, "booklists", context);
+  var current = await this._sessionSiConnu();
+  this._active(context);
+  if (!current || current.id !== session.id || current.cle !== session.cle) throw this._error("cancel", "Account settings changed. Please retry.");
+  var sections = [], lists = Object.create(null);
+  reply.data.list.forEach(function (entry) {
+    if (!entry || typeof entry.id !== "string" && !Number.isSafeInteger(entry.id)) return;
+    var id = String(entry.id);
+    if (!/^[1-9]\d{0,19}$/.test(id) || lists[id]) return;
+    var title = typeof entry.title === "string" ? entry.title.replace(/\s+/g, " ").trim() : "";
+    lists[id] = {};
+    sections.push({ id: "booklist:" + id, title: title || "Untitled list", icon: "list", type: "other" });
+  });
+  // The app can restore a section directly. Keep membership and pagination
+  // in memory only, refresh on every browse, and recheck after an account switch.
+  this._booklists = { owner: session.id, lists: lists, expires: Date.now() + 120000 };
+  return sections;
+};
+Zlibrary._booklistItems = function (id, page) {
+  var self = this;
+  if (!Number.isSafeInteger(page) || page < 1) return Promise.resolve([]);
+  return this._run(9000, null, async function (context) {
+    var known = await self._sessionSiConnu();
+    if (!known) return [];
+    return self._avecSession(async function (session) {
+      if (session.id !== known.id) return [];
+      var index = self._booklists;
+      if (!index || index.owner !== session.id || index.expires <= Date.now()) {
+        await self._loadBooklists(session, context);
+        index = self._booklists;
+      }
+      var list = index && index.owner === session.id && index.lists[id];
+      if (!list || page > 1 && list.lastPage && page > list.lastPage) return [];
+      var reply = await self._api("/papi/booklist/" + id + "/get-books/" + page,
+        { method: "POST", headers: self._headers(session), body: "" }, "booklist books", context);
+      var current = await self._sessionSiConnu();
+      self._active(context);
+      if (!current || current.id !== session.id || current.cle !== session.cle) return [];
+      var data = reply.data, pagination = data.pagination || {};
+      if (pagination.current != null && Number(pagination.current) !== page) return [];
+      var total = Number(pagination.total_pages);
+      list.lastPage = Number.isSafeInteger(total) && total > 0 ? total :
+        pagination.next === false || !data.books.length ? page : undefined;
+      if (list.lastPage && page > list.lastPage) return [];
+      // Entry IDs and annotations are private list metadata. Pass only the
+      // underlying book to the same converter used by search and Saved.
+      return self._versResultats(data.books.map(function (entry) { return entry && entry.book; }));
+    }, context);
+  });
+};
 Zlibrary.getDiscoverSections = async function () {
-  var connected = false;
-  try { connected = Boolean(await this._sessionSiConnu()); } catch (_) { /* Partial settings must not break discovery inspection. */ }
-  return this.SECTIONS.filter(function (section) { return connected || !section.compte; })
-    .map(function (section) { return { id: section.id, title: section.title, icon: section.icon }; });
+  var self = this, known, personal = [];
+  try {
+    known = await this._sessionSiConnu();
+    if (known) {
+      // Leave ample room inside Cinder's 10-second discovery timeout for
+      // the standard shelves even if this optional endpoint is unavailable.
+      personal = await this._run(4500, null, function (context) {
+        return self._avecSession(function (session) {
+          return session.id === known.id ? self._loadBooklists(session, context) : [];
+        }, context);
+      });
+    }
+  } catch (_) { /* An account or list failure must not hide the standard shelves. */ }
+  var sections = [];
+  this.SECTIONS.forEach(function (section) {
+    if (section.compte && !known) return;
+    sections.push({ id: section.id, title: section.title, icon: section.icon });
+    if (section.id === "enregistres") sections = sections.concat(personal);
+  });
+  return sections;
 };
 Zlibrary.getDiscoverItems = function (sectionId, page) {
+  var list = typeof sectionId === "string" && /^booklist:([1-9]\d{0,19})$/.exec(sectionId);
+  if (list) return this._booklistItems(list[1], page == null ? 1 : page);
   var section = this.SECTIONS.filter(function (item) { return item.id === sectionId; })[0];
   var p = page && page > 1 ? page : 1, self = this;
   if (!section || !section.pagine && p > 1) return Promise.resolve([]);
@@ -632,7 +711,8 @@ Zlibrary.getDiscoverItems = function (sectionId, page) {
       catch (err) { if (!session || !err || err.kind !== "auth") throw err; return self._livres(section.chemin, section.title, null, context); }
     }
     return self._avecSession(function (session) {
-      return self._livres(section.chemin + "?page=" + p + "&limit=" + self.LIMITE, section.title, session, context);
+      var order = section.id === "enregistres" ? "&order=saved_date" : "";
+      return self._livres(section.chemin + "?page=" + p + "&limit=" + self.LIMITE + order, section.title, session, context);
     }, context);
   });
 };

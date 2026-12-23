@@ -135,7 +135,13 @@ download identities remain unchanged.
 
 ### Z-Library connection and fallback settings
 
-Version 1.3.2 uses your saved account for both **Test Connection** and book
+Version 1.3.3 keeps your saved books under **My Z-Library**, ordered by save
+date. When signed in, open or reopen Z-Library in Browse to see each personal
+booklist as a separate button beside **My Z-Library**. Swipe the row to see
+more lists. If the list service is unavailable, you can still open your saved
+books and the other standard sections.
+
+The extension uses your saved account for both **Test Connection** and book
 search. Update the installed extension in place to keep your settings. In
 Z-Library settings, enter your email and password or both Remix keys, then run
 **Test Connection**. It performs a real search for `test`.
@@ -180,6 +186,8 @@ Fallback design is informed by
 [imprisonedmind/cinder-zlib](https://github.com/imprisonedmind/cinder-zlib)
 (Unlicense). Mirror data comes from the maintained
 [ZlibraryKO domain list](https://github.com/ZlibraryKO/zlibrary.koplugin/blob/main/assets/domains.json).
+The personal list requests follow the [booklist API reference](https://github.com/nassim-arifette/zlibrary-api/blob/main/docs/reference.md)
+and [KOReader account integration](https://github.com/ZlibraryKO/zlibrary.koplugin/blob/main/zlibrary/api_account.lua).
 The separate private Z-Library Direct extension is unchanged.
 
 ### MagazineLib migration
