@@ -7,7 +7,7 @@ var Zlibrary = {};
 
 Zlibrary.id = "zlibrary";
 Zlibrary.name = "Z-Library";
-Zlibrary.version = "1.3.1";
+Zlibrary.version = "1.3.2";
 Zlibrary.icon = "book-outline";
 Zlibrary.description = "Search, discover, and download ebooks through your Z-Library account.";
 
@@ -47,7 +47,8 @@ Zlibrary.getSettings = function () {
       type: "text",
       placeholder: "french, english - blank means all languages",
     },
-    { id: "email", label: "Email Address", type: "text", placeholder: "you@example.com" },
+    { id: "email", label: "Email Address", type: "text", placeholder: "you@example.com",
+      subtitle: "Search and Test Connection may require a signed-in account. Use email and password or both Remix keys." },
     { id: "motdepasse", label: "Password", type: "password", placeholder: "Your Z-Library password" },
     { id: "automatic_mirrors", label: "Automatic Mirror Fallback", type: "toggle", defaultValue: true,
       subtitle: "Try other mirrors when a specific domain is selected. Auto always uses fallback." },
@@ -235,8 +236,10 @@ Zlibrary._errorText = function (data) {
 Zlibrary._isRateLimited = function (data) {
   return /too many (?:logins|requests|attempts)|rate[ _-]?limit|login.{0,20}limit/i.test(this._errorText(data));
 };
-Zlibrary._isAuthError = function (data) {
-  return /auth|session|unauthor|log.?in|sign.?in|user.{0,12}(?:invalid|expired|not found)/i.test(this._errorText(data));
+Zlibrary._isAuthError = function (data, operation) {
+  var message = this._errorText(data);
+  return (operation === "search" && /^access denied[.!]?$/i.test(message.trim())) ||
+    /auth|session|unauthor|log.?in|sign.?in|user.{0,12}(?:invalid|expired|not found)/i.test(message);
 };
 Zlibrary._loginUser = function (data) {
   var user = data && (data.user || data.response), id = user && (user.id || user.user_id), key = user && (user.remix_userkey || user.user_key);
@@ -256,7 +259,7 @@ Zlibrary._response = function (response, operation) {
   if (!status || status === 408 || status >= 500 || !data) throw this._error("mirror", "Z-Library did not return usable API data (" + operation + ").");
   // The API uses HTTP 400 for expired/missing sessions, not just malformed
   // input. Read that JSON reason before falling back to a generic HTTP error.
-  if (status === 400 && this._isAuthError(data) && operation !== "sign in") throw this._error("auth", "Z-Library session expired or was rejected. Check your account settings.");
+  if (status === 400 && this._isAuthError(data, operation) && operation !== "sign in") throw this._error("auth", "Z-Library session expired or was rejected. Check your account settings.");
   if (operation === "sign in" && (status === 400 || status === 401 || status === 403)) throw this._error("credentials", "Z-Library rejected the sign-in. Check your credentials or use session keys in extension settings.");
   if (status === 401 || status === 403) throw this._error("auth", "Z-Library session expired or was rejected. Check your account settings.");
   if (status < 200 || status >= 300) throw this._error("api", "Z-Library returned HTTP " + status + " (" + operation + ").");
@@ -272,7 +275,7 @@ Zlibrary._validate = function (data, operation) {
     throw this._error("credentials", "Z-Library rejected the sign-in. Check your credentials or use session keys in extension settings.");
   }
   if (data && (Number(data.success) === 0 || data.error)) {
-    if (this._isAuthError(data)) throw this._error("auth", "Z-Library session expired or was rejected.");
+    if (this._isAuthError(data, operation)) throw this._error("auth", "Z-Library session expired or was rejected.");
     throw this._error("api", "Z-Library rejected the " + operation + " request.");
   }
   var valid = operation === "download link" ? Number(data.success) === 1 && data.file
@@ -330,6 +333,11 @@ Zlibrary._warmPostOrigin = async function (base, context) {
 };
 Zlibrary._api = async function (path, options, operation, context) {
   this._active(context);
+  // Identify this client on the app API only, including retries. Keep website
+  // sign-in, the mirror feed and file downloads free of app API headers.
+  if (path.indexOf("/eapi/") === 0) options = Object.assign({}, options, {
+    headers: Object.assign({}, options.headers, { source: "cinder.zlibrary" }),
+  });
   var candidates = await this._candidates(), last, challenged;
   var canWarmPost = options.method === "POST" && typeof cinder.fetchBrowser === "function";
   for (var i = 0; i < candidates.domains.length && i < 12; i++) {
@@ -407,11 +415,12 @@ Zlibrary._headers = function (session) {
   return headers;
 };
 Zlibrary._enTetes = function (session, base) { return Object.assign(this._headers(session), { Referer: base + "/" }); };
-Zlibrary._session = async function (force, context) {
+Zlibrary._session = async function (force, context, allowAnonymous) {
   var manual = await this._manualSession();
   if (manual) { if (force) throw this._error("auth", "These Z-Library session keys were rejected. Update or clear them in extension settings."); return manual; }
   if (!force) { var saved = await this._sessionSiConnu(); if (saved) return saved; }
   var email = await this._lire("email", false), password = String(await cinder.secureStore.get("motdepasse") || "");
+  if (allowAnonymous && (!email || !password)) return null;
   if (!email || !password) throw this._error("config", "Enter your Z-Library email and password, or session keys, in extension settings.");
   // Share simultaneous login work; never persist the password in the normal store.
   var signature = email + "\n" + password, self = this;
@@ -581,13 +590,26 @@ Zlibrary.search = function (query, page, selections, options) {
       var headers = self._headers(activeSession); headers["Content-Type"] = "application/x-www-form-urlencoded; charset=UTF-8";
       return self._api("/eapi/book/search", { method: "POST", headers: headers, body: body }, "search", context);
     }
+    // Cinder tests the connection with search("test", 0). A saved password
+    // used to be ignored here until a download had signed the user in.
     var reply;
-    try { reply = await search(session); }
-    catch (err) {
-      // Public search works without an account. An expired saved session must
-      // not turn it into a login or make the user lose anonymous search.
-      if (!session || !err || err.kind !== "auth") throw err;
-      reply = await search(null);
+    if (session) {
+      try { reply = await search(session); }
+      catch (err) {
+        if (!err || err.kind !== "auth") throw err;
+        self._active(context);
+      }
+    }
+    if (!reply) {
+      // Sign in at most once. A refused manual key must be replaced by the
+      // user. Without credentials, let the website session or public API work.
+      var current = await self._session(!!session, context, true);
+      try { reply = await search(current); }
+      catch (err) {
+        if (!err || err.kind !== "auth") throw err;
+        if (current) throw self._error("auth", "Z-Library refused search after sign-in. Check your account and try again later.");
+        throw self._error("auth", "Z-Library requires sign-in to search. Enter your email and password or both Remix keys in extension settings, then retry.");
+      }
     }
     return self._versResultats(self._books(reply.data));
   });

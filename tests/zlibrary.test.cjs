@@ -55,6 +55,98 @@ test('retains legacy settings, identity, anonymous search and saved result schem
   assert.equal(h.secureWrites.length, 0);
 });
 
+const account = { values: { email: 'reader@example.test' }, secrets: { motdepasse: ' a&b + ' } };
+const login = () => json({ success: 1, user: { id: 42, remix_userkey: 'new-key' } });
+const denied = (status = 400) => json({ success: 0, error: 'Access denied' }, status);
+
+test('Test Connection signs in before searching and the next book search reuses that session', async t => {
+  const h = harness(t, { ...account, fetch: async url => url.endsWith('/login') ? login() : good() });
+  assert.equal((await h.source.search('test', 0))[0].id, 'zlibrary:123');
+  assert.equal((await h.source.search('Example', 1)).length, 1);
+  const calls = h.apiCalls();
+  assert.deepEqual(calls.map(c => c.url.slice(primary.length)), ['/eapi/user/login', '/eapi/book/search', '/eapi/book/search']);
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(calls[0].options.body)), {
+    email: account.values.email, password: account.secrets.motdepasse,
+  });
+  assert.equal(new URLSearchParams(calls[1].options.body).get('message'), 'test');
+  for (const { options } of calls.slice(1)) {
+    assert.equal(options.headers.Cookie, 'remix_userid=42; remix_userkey=new-key');
+    assert.doesNotMatch(options.body, /email=|password=/);
+  }
+  assert.ok(calls.every(c => c.options.headers.source === 'cinder.zlibrary'));
+  assert.ok(!h.calls.find(c => c.url === h.source._MIRROR_SOURCE).options.headers.source);
+  assert.equal(h.secure.get('session_email_v1'), account.values.email);
+  assert.doesNotMatch(JSON.stringify([h.writes, h.logs]), /new-key|reader@example|a&b/);
+});
+
+for (const status of [400, 200]) {
+  test('search renews a denied saved session once and preserves all filters, HTTP ' + status, async t => {
+    const h = harness(t, {
+      values: { ...account.values, langues: 'en, fr', preferred_format: 'epub' },
+      secrets: { ...account.secrets, user_id: '42', user_key: 'old-key' },
+      fetch: async (url, options) => url.endsWith('/login') ? login()
+        : options.headers.Cookie?.includes('new-key') ? good() : denied(status),
+    });
+    assert.equal((await h.source.search('A & B', 3)).length, 1);
+    const calls = h.apiCalls();
+    assert.equal(calls.length, 3);
+    assert.match(calls[0].options.headers.Cookie, /old-key/);
+    assert.equal(calls[1].url, primary + '/eapi/user/login');
+    assert.match(calls[2].options.headers.Cookie, /new-key/);
+    assert.equal(calls[0].options.body, calls[2].options.body);
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(calls[2].options.body)), {
+      message: 'A & B', page: '3', limit: '30', 'languages[0]': 'english', 'languages[1]': 'french', 'extensions[]': 'epub',
+    });
+  });
+}
+
+test('a refused fresh login session does not cycle mirrors or retry without credentials', async t => {
+  const h = harness(t, { ...account, fetch: async url => url.endsWith('/login') ? login() : denied() });
+  await assert.rejects(h.source.search('test', 0), /refused search after sign-in/);
+  assert.equal(h.apiCalls().length, 2);
+  assert.equal(h.browserCalls.length, 0);
+});
+
+test('anonymous access denial explains required setup and does not fake a connection', async t => {
+  const h = harness(t, { fetch: async () => denied() });
+  await assert.rejects(h.source.search('test', 0), /requires sign-in.*email and password.*Remix keys/);
+  assert.equal(h.apiCalls().length, 1);
+  assert.equal(h.secureWrites.length, 0);
+});
+
+test('refused manual search keys never trigger a password login or anonymous retry', async t => {
+  const h = harness(t, {
+    values: { ...account.values, remix_userid: '42' }, secrets: { ...account.secrets, remix_userkey: 'bad-key' },
+    fetch: async () => denied(),
+  });
+  await assert.rejects(h.source.search('test', 0), /Update or clear/);
+  assert.equal(h.apiCalls().length, 1);
+  assert.match(h.apiCalls()[0].options.headers.Cookie, /bad-key/);
+});
+
+test('website sign-in can establish a search session, with the source header confined to the API', async t => {
+  const h = harness(t, { ...account, fetch: async url => {
+    if (url.endsWith('/login')) return denied();
+    if (url.endsWith('/rpc.php')) return json({ response: { user_id: 42, user_key: 'site-key' } });
+    return good();
+  } });
+  assert.equal((await h.source.search('test', 0)).length, 1);
+  const calls = h.apiCalls();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[1].options.headers.source, undefined);
+  assert.match(calls[2].options.headers.Cookie, /site-key/);
+  assert.equal(calls[2].options.headers.source, 'cinder.zlibrary');
+});
+
+for (const [status, error, expected] of [[400, 'Invalid query', /HTTP 400.*search/], [429, 'Access denied', /limiting requests/]]) {
+  test('unrelated search errors do not renew a stored session: ' + status, async t => {
+    const h = harness(t, { ...account, secrets: { ...account.secrets, user_id: '42', user_key: 'key' },
+      fetch: async () => json({ success: 0, error }, status) });
+    await assert.rejects(h.source.search('test', 0), expected);
+    assert.equal(h.apiCalls().length, 1);
+  });
+}
+
 test('format filtering preserves language filters, pagination and form encoding', async t => {
   const h = harness(t, { values: { langues: 'fr; english', preferred_format: 'pdf' } });
   await h.source.search('A & B', 3);
