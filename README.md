@@ -40,7 +40,7 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **[I Am Going To Read Ebooks](docs/iamgoingtoread.md#ebooks)** | Books | Browse and download EPUB and PDF editions from the shared shelf. No debrid required. |
 | **[WeLib](docs/welib.md)** | Books | Search for EPUB and PDF editions or browse popular books. Free downloads have a countdown and may require verification or sign-in. No debrid required. |
 | **OPDS Catalog** | Books | Connect to your OPDS-compatible server, including Komga, Kavita, Calibre-web, and COPS. |
-| **Z-Library** | Books | Anonymous search and account downloads with automatic API mirror fallback, optional session keys, language/format preferences, and discovery shelves. Created by Stick. |
+| **Z-Library** | Books | Account search and downloads with automatic API mirror fallback, optional session keys, language/format preferences, and discovery shelves. Created by Stick. |
 | **Bookracy** | Books | Search and download ebooks, comics, and manga from Bookracy's open library API. |
 | **LibGen** | Books | Direct download-source extension with on-device link resolution. |
 | **ElScione Server** | Web & Light Novels/Manga | Search by series for EPUB, PDF, CBZ, and CBR files. The original server is the default. If verification repeats, turn off **Automatically Open Verification**, save, then use **Verify Website**. To try the mirror, select **Open Mirror** in ElScione settings. If you see book folders, choose **server.elsci.one** under **Server**, save and search again. The mirror uses Cinder’s browser without an automatic verification prompt. A **403 Forbidden** means access was refused. |
@@ -135,9 +135,15 @@ download identities remain unchanged.
 
 ### Z-Library connection and fallback settings
 
-Version 1.3.1 keeps existing saved domains, language preferences, credentials,
-book IDs, and discovery sections. Search can still run without an account;
-downloads require your account or session keys.
+Version 1.3.2 uses your saved account for both **Test Connection** and book
+search. Update the installed extension in place to keep your settings. In
+Z-Library settings, enter your email and password or both Remix keys, then run
+**Test Connection**. It performs a real search for `test`.
+
+The search API can return HTTP 400 “Access denied” without a valid session,
+even when the Popular shelf loads. If a saved session expires, the extension
+signs in once with your saved email and password and repeats the same search.
+If you use manual keys, replace both when they expire. No Cinder update is needed.
 
 - **Z-Library Domain** offers **Auto (recommended)**, known mirrors, cached
   mirrors from the maintained list, and **Custom**. Auto needs no typed domain.
