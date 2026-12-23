@@ -573,12 +573,12 @@
                        {
                            "id":  "zlibrary",
                            "name":  "Z-Library",
-                           "version":  "1.3.2",
+                           "version":  "1.3.3",
                            "description":  "Search, discover, and download ebooks through your Z-Library account.",
                            "language":  "Multilingual",
                            "icon":  "book-outline",
                            "contentType":  "books",
-                           "scriptUrl":  "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/8fd7ba23e68def87cc29c6eb7c0fb8e9cdb53b4c/zlibrary.js",
+                           "scriptUrl":  "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/482799b2cb0241f18ead0769b0891024a409fe34/zlibrary.js",
                            "minCinderVersion":  "1.0.0",
                            "contentTypes":  [
                                                 "ebook"
