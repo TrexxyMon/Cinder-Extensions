@@ -38,6 +38,7 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **MangaK** | Manga | Read manga, manhwa, and manhua from MangaK. No debrid required. |
 | **MangaKakalot** | Manga | Read manga, manhwa, and manhua from MangaKakalot. No debrid required. |
 | **[I Am Going To Read Ebooks](docs/iamgoingtoread.md#ebooks)** | Books | Browse and download EPUB and PDF editions from the shared shelf. No debrid required. |
+| **[Libcats / BookSee](docs/libcats.md)** | Books | Search both catalogs or browse Top Books. Download original editions after a short countdown. No account or debrid required. |
 | **[WeLib](docs/welib.md)** | Books | Search for EPUB and PDF editions or browse popular books. Free downloads have a countdown and may require verification or sign-in. No debrid required. |
 | **OPDS Catalog** | Books | Connect to your OPDS-compatible server, including Komga, Kavita, Calibre-web, and COPS. |
 | **Z-Library** | Books | Account search and downloads with automatic API mirror fallback, optional session keys, language/format preferences, and discovery shelves. Created by Stick. |
@@ -68,6 +69,16 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **BatCave** | Comics | Search and discover western comics, browse issue lists, and stream chapter pages. No debrid required. |
 | **Sway Translations** | Web & Light Novels | Search WordPress novel pages for EPUB/PDF downloads. |
 | **BBato** | Manga | Read manga, manhwa, and manhua from BBato. |
+
+### Libcats / BookSee
+
+In Cinder `1.2.5` or later, install **Libcats / BookSee** under **Books**.
+Search either catalog, browse **Top Books**, or use **Search Downloads**.
+See [formats, catalog settings and download help](docs/libcats.md).
+
+If you installed the testing version, keep it installed. [Add the main
+repository](#how-to-install) if needed, refresh both repositories and open
+**Updates** to install `0.1.1-cinder` or later.
 
 ### WeLib
 

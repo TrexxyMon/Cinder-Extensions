@@ -157,6 +157,21 @@
                            "minCinderVersion": "1.2.4"
                        },
                        {
+                           "id": "libcats",
+                           "name": "Libcats / BookSee",
+                           "version": "0.1.1-cinder",
+                           "description": "Search Libcats and BookSee, browse top books and download supported original editions after the site's countdown.",
+                           "language": "Multilingual",
+                           "contentType": "books",
+                           "contentTypes": ["ebook"],
+                           "excludeFromDefaultMetadataProviders": true,
+                           "debridSupport": "none",
+                           "browser": { "startUrl": "https://libcats.org/" },
+                           "capabilities": { "search": true, "searchDownloads": true, "discover": true, "resolve": true, "resolveOnDownload": true, "download": false, "manga": false },
+                           "minCinderVersion": "1.2.5",
+                           "scriptUrl": "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/3cf0d3d028a1ba07844a9c047cbf50f15d384f9d/libcats.js"
+                       },
+                       {
                            "id": "welib",
                            "name": "WeLib",
                            "version": "0.1.2-cinder",
