@@ -110,8 +110,8 @@
                        {
                            "id": "audiobookbay",
                            "name": "AudioBookBay",
-                           "version": "0.1.6-cinder",
-                           "description": "Search audiobook releases and resolve their torrents through a connected debrid service.",
+                           "version": "0.1.7-cinder",
+                           "description": "Search audiobooks, browse tag shelves and download through a connected debrid service.",
                            "language": "Multilingual",
                            "contentType": "audiobooks",
                            "contentTypes": [
@@ -124,7 +124,7 @@
                                "startUrl": "https://audiobookbay.lu/",
                                "userAgent": "desktop"
                            },
-                           "scriptUrl": "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/main/audiobookbay.js",
+                           "scriptUrl": "https://raw.githubusercontent.com/TrexxyMon/Cinder-Extensions/2f4a6fd39c3d121d7e5f01e96d3940b0a0bb2a43/audiobookbay.js",
                            "minCinderVersion": "1.2.4"
                        },
                        {
