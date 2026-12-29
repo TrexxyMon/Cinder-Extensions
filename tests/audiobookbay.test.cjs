@@ -6,6 +6,7 @@ const { createRequire } = require('node:module');
 const { execFileSync } = require('node:child_process');
 const { test } = require('node:test');
 const root = path.resolve(__dirname, '..');
+const captures = process.env.ABB_CAPTURE_DIR || path.join(root, 'live');
 const app = process.env.CINDER_APP || [path.resolve(root, '../cinder'), path.resolve(root, '../..')]
   .find(dir => fs.existsSync(path.join(dir, 'src/extensions/HTMLParser.ts')));
 if (!app) throw new Error('Set CINDER_APP to the Cinder checkout to test its real HTML parser.');
@@ -55,6 +56,7 @@ function load(options = {}) {
     fetch: (url, opts) => fetcher(url, opts, false) };
   if (options.browser) api.fetchBrowser = (url, opts) => fetcher(url, opts, true);
   if (options.legacy) { delete api.resolveUrl; delete api.getBrowserSessionHeaders; }
+  if (options.noStore) delete api.store;
   const context = vm.createContext({ cinder: api });
   vm.runInContext(script, context);
   return { source: context.__cinderExport, requests, sessions };
@@ -87,6 +89,8 @@ test('published AudioBookBay update matches the executable version', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'repo.json'), 'utf8').replace(/^\uFEFF/, ''));
   const source = load().source, entry = manifest.extensions.find(item => item.id === source.id);
   assert.equal(entry.version, source.version);
+  assert.equal(entry.description, source.description);
+  assert.equal(entry.minCinderVersion, '1.2.4');
   assert.equal(entry.contentType, source.contentType);
   assert.equal(entry.debridSupport, source.debridSupport);
 });
@@ -318,8 +322,105 @@ test('unsupported shelf ID does not make requests', async () => {
   const { source, requests } = load(); assert.equal((await source.getDiscoverItems('unverified-path')).length, 0); assert.equal(requests.length, 0);
   await source.getDiscoverItems('latest', 2); assert.equal(requests[0].url, BASE + '/page/2/');
 });
-test('captured current public markup parses using actual Cinder parser, no audio download', { skip: !fs.existsSync(path.join(root, 'live/search.html')) }, async () => {
-  const { source, requests } = load({ fetch: async url => ({ status: 200, data: fs.readFileSync(path.join(root, 'live', url.includes('/abss/') ? 'detail.html' : 'search.html'), 'utf8') }) });
+test('original shelves keep their IDs, order and routes without settings or browser helpers', async () => {
+  const { source, requests } = load({ legacy: true, noStore: true });
+  const sections = await source.getDiscoverSections();
+  assert.deepEqual(Array.from(sections.slice(0, 5), s => [s.id, s.title]), [
+    ['latest', 'Latest Audiobooks'], ['general-fiction', 'Fiction'], ['fantasy', 'Fantasy'],
+    ['mystery', 'Mystery'], ['sci-fi', 'Science Fiction']
+  ]);
+  assert.equal(sections.length, 15);
+  assert.equal(new Set(sections.map(s => s.id)).size, 15);
+  assert.ok(sections.slice(5).every(s => s.id.startsWith('tag:') && s.icon === 'pricetag-outline'));
+  assert.equal(requests.length, 0);
+  for (const { id } of sections.slice(0, 5)) await source.getDiscoverItems(id, 1);
+  assert.deepEqual(requests.map(r => r.url.slice(BASE.length)), ['/', '/audio-books/type/general-fiction/',
+    '/audio-books/type/fantasy/', '/audio-books/type/mystery/', '/audio-books/type/sci-fi/']);
+});
+test('tag names, slugs and links share stable IDs and only the selected tag is requested', async () => {
+  const settings = { website: 'https://audiobookbay.is', browseTags: '  Found   Family, #Space Opera\r\n' +
+    'found-family, SPACE OPERA, ' + BASE + '/audio-books/tag/slow-burn/page/2/\n' +
+    '/audio-books/tag/slow-burn, Fantasy, LitRPG' };
+  const { source, requests } = load({ settings, legacy: true });
+  for (const form of [source.getSettings(), await source.getSettingsAsync()]) {
+    assert.equal(form.find(d => d.id === 'browseTags').multiline, true);
+    assert.equal(form.find(d => d.id === 'suggestedTags').defaultValue, true);
+  }
+  const sections = await source.getDiscoverSections();
+  assert.deepEqual(Array.from(sections.slice(5, 10), s => [s.id, s.title]), [
+    ['tag:found-family', 'Found Family'], ['tag:space-opera', 'Space Opera'], ['tag:slow-burn', 'Slow Burn'],
+    ['tag:fantasy', 'Fantasy (tag)'], ['tag:litrpg', 'LitRPG']
+  ]);
+  assert.equal(new Set(sections.map(s => s.id)).size, sections.length);
+  assert.equal(requests.length, 0);
+  settings.suggestedTags = 'false';
+  settings.browseTags = 'Space Opera';
+  assert.deepEqual(Array.from((await source.getDiscoverSections()).slice(5), s => s.id), ['tag:space-opera']);
+  // A previous Home selection still works after editing the list.
+  const [item] = await source.getDiscoverItems(sections[7].id, 2);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, settings.website + '/audio-books/tag/slow-burn/page/2/');
+  assert.equal(item.id, '/abss/synthetic-audio/');
+  assert.equal(item.contentTypes[0], 'audiobook');
+});
+test('namespaced tag IDs cannot redirect requests or smuggle path segments', async () => {
+  const invalid = ['../escape', 'a/b', 'a\\b', 'a?b', 'a#b', 'a%2Fb', '%252e%252e', 'a%00', '%', '%FE',
+    'https://evil.example/audio-books/tag/travel/', BASE + '/audio-books/type/fantasy/', 'a'.repeat(151)];
+  const settings = { browseTags: invalid.concat([BASE + '/audio-books/tag/%2e%2e/', '日本語', '/audio-books/tag/%E6%97%A5%E6%9C%AC%E8%AA%9E/']).join(','), suggestedTags: 'false' };
+  const { source, requests } = load({ settings });
+  const tags = (await source.getDiscoverSections()).slice(5);
+  assert.deepEqual(Array.from(tags, s => s.id), ['tag:' + encodeURIComponent('日本語')]);
+  for (const value of invalid.concat(['', 'Not-Canonical', 'un escaped'])) {
+    assert.equal((await source.getDiscoverItems('tag:' + value, 1)).length, 0);
+  }
+  assert.equal(requests.length, 0);
+  await source.getDiscoverItems(tags[0].id, 1);
+  assert.equal(requests[0].url, BASE + '/audio-books/tag/' + encodeURIComponent('日本語') + '/');
+});
+test('the shelf cache limit includes the original and suggested sections', async () => {
+  const { source } = load({ settings: { browseTags: Array.from({ length: 160 }, (_, i) => 'Tag ' + i).join(',') } });
+  const sections = await source.getDiscoverSections();
+  assert.equal(sections.length, 100);
+  assert.equal(sections[89].id, 'tag:tag-84');
+  assert.ok(sections.some(s => s.id === 'tag:progression-fantasy'));
+});
+test('a tag archive paginates and caches separately from categories, Latest and text searches', async () => {
+  const { source, requests } = load({ fetch: async url => {
+    const path = new URL(url).pathname;
+    const canonical = path.includes('/page/') ? url : path;
+    return { status: 200, data: '<link rel="canonical" href="' + canonical + '">' + listHtml() };
+  } });
+  await Promise.all([source.getDiscoverItems('tag:fantasy', 0), source.getDiscoverItems('tag:fantasy', 1)]);
+  await source.getDiscoverItems('tag:fantasy', 1);
+  await source.getDiscoverItems('tag:fantasy', 2);
+  await source.getDiscoverItems('fantasy', 1);
+  await source.getDiscoverItems('latest', 1);
+  await source.search('Fantasy', 1);
+  assert.deepEqual(requests.map(r => r.url.slice(BASE.length)), [
+    '/audio-books/tag/fantasy/', '/audio-books/tag/fantasy/page/2/', '/audio-books/type/fantasy/', '/', '/?s=fantasy'
+  ]);
+});
+test('tags reject a homepage redirect, wrong archive and wrong page, then recover through the browser', async () => {
+  const wrong = ['<div id="content">' + listing('unrelated') + '</div>',
+    '<link rel="canonical" href="/audio-books/type/fantasy/">' + listHtml(),
+    '<link rel="canonical" href="/audio-books/tag/space-opera/">' + listHtml()];
+  const { source, requests } = load({ browser: true, fetch: async url => ({
+    status: 200, data: wrong.shift() || '<link rel="canonical" href="' + url + '">' + listHtml()
+  }) });
+  await assert.rejects(source.getDiscoverItems('tag:space-opera', 2), /Verify Website/);
+  assert.equal((await source.getDiscoverItems('tag:space-opera', 2)).length, 2);
+  assert.equal(requests.length, 4);
+  assert.equal(requests[3].opts.headers['X-Cinder-Wait-For-Selector'], '#content .archiveTitle');
+});
+test('missing tags and pages do not launch a browser or fall back to search', async () => {
+  const { source, requests } = load({ browser: true, fetch: async () => ({ status: 404, data: listHtml() }) });
+  assert.equal((await source.getDiscoverItems('tag:missing', 1)).length, 0);
+  assert.equal((await source.getDiscoverItems('tag:short', 2)).length, 0);
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(r => !r.browser && r.url.startsWith(BASE + '/audio-books/tag/')));
+});
+test('captured current public markup parses using actual Cinder parser, no audio download', { skip: !fs.existsSync(path.join(captures, 'search.html')) }, async () => {
+  const { source, requests } = load({ fetch: async url => ({ status: 200, data: fs.readFileSync(path.join(captures, url.includes('/abss/') ? 'detail.html' : 'search.html'), 'utf8') }) });
   const results = await source.search('pride prejudice'); assert.equal(results.length, 9);
   assert.ok(results.some(item => item.author === 'Jane Austen')); assert.ok(results.every(item => item.cover && item.size));
   const record = await source.getBookDetails('/abss/artificial-intimacy-who-we-become-when-we-talk-to-machines-sherry-turkle/');
@@ -328,8 +429,8 @@ test('captured current public markup parses using actual Cinder parser, no audio
   const resolved = await source.resolve({ id: record.id }); assert.match(resolved.debridLink, /^magnet:\?xt=urn:btih:[a-f0-9]{40}&dn=/);
   assert.equal(requests.length, 2);
 });
-test('direct HTTP public markup also parses without browser transformations', { skip: !fs.existsSync(path.join(root, 'live/direct-search.html')) }, async () => {
-  const { source, requests } = load({ fetch: async url => ({ status: 200, data: fs.readFileSync(path.join(root, 'live', url.includes('/abss/') ? 'direct-detail.html' : 'direct-search.html'), 'utf8') }) });
+test('direct HTTP public markup also parses without browser transformations', { skip: !fs.existsSync(path.join(captures, 'direct-search.html')) }, async () => {
+  const { source, requests } = load({ fetch: async url => ({ status: 200, data: fs.readFileSync(path.join(captures, url.includes('/abss/') ? 'direct-detail.html' : 'direct-search.html'), 'utf8') }) });
   const results = await source.search('pride prejudice'); assert.equal(results.length, 9);
   assert.ok(results.every(item => item.contentType === 'audiobooks' && item.cover && item.author));
   const record = await source.getBookDetails('/abss/artificial-intimacy-who-we-become-when-we-talk-to-machines-sherry-turkle/');

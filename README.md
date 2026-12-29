@@ -29,7 +29,7 @@ Extensions are JavaScript plugins that add content sources to Cinder. They run i
 | **BookAudioBooks** | Audiobooks | Search and browse recent titles, then stream or download their tracks in order. No debrid required. |
 | **Audiozaic** | Audiobooks | Download the numbered MP3 parts together for offline listening. No debrid required. |
 | **[GoldenAudiobooks](docs/goldenaudiobooks.md)** | Audiobooks | **No debrid required.** On-device browsing/search with ordered direct audio downloads for offline listening. |
-| **[AudioBookBay](docs/audiobookbay.md)** | Audiobooks | On-device search, release details and optional discovery shelves; **Debrid required** for downloads. |
+| **[AudioBookBay](docs/audiobookbay.md)** | Audiobooks | Search releases and browse suggested or custom tag shelves. **Debrid required** for downloads. |
 | **[Knaben Audiobooks](docs/knaben-audiobooks.md)** | Audiobooks | Audiobook-only API search, optional discovery shelves, and release availability counts; **Debrid required** for downloads. |
 | **[The Pirate Bay Audiobooks](docs/thepiratebay-audiobooks.md)** | Audiobooks | Audiobook-only search with release sizes and availability counts; **Debrid required** for downloads. |
 | **Asura Scans** | Manga | Read manga, manhwa, and manhua from Asura Scans. |

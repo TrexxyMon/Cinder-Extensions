@@ -52,9 +52,9 @@ function cinderAudiobookCatalogQuery(query) {
 var AudioBookBaySource = {
   id: "audiobookbay",
   name: "AudioBookBay",
-  version: "0.1.6-cinder",
+  version: "0.1.7-cinder",
   icon: "headset-outline",
-  description: "Search audiobook releases and resolve their torrents through a connected debrid service.",
+  description: "Search audiobooks, browse tag shelves and download through a connected debrid service.",
   language: "Multilingual",
   contentType: "audiobooks",
   contentTypes: ["audiobook"],
@@ -84,6 +84,11 @@ AudioBookBaySource._settings = function (base) {
       subtitle: "Change only if AudioBookBay announces a new website address." },
     { id: "verify", label: "Verify Website", type: "webview", url: base + "/",
       subtitle: "Complete a website check if needed, then return and retry." },
+    { id: "browseTags", label: "Custom tag shelves", type: "text", multiline: true, defaultValue: "",
+      placeholder: "Found Family, Historical Fiction",
+      subtitle: "Enter tag names or AudioBookBay tag links, separated by commas or new lines. Save, then reopen Browse or tap Refresh in Discovery Settings under Audiobooks." },
+    { id: "suggestedTags", label: "Show suggested tags", type: "toggle", defaultValue: true,
+      subtitle: "Include ten extra tags alongside your custom tags in Browse and the shelf picker." },
     { id: "download_info", label: "Connected Debrid Required", type: "label",
       subtitle: "Uses torrent magnets with your connected Cinder debrid service. Audiobook playback requires a Cinder build with audiobook support." }
   ];
@@ -139,20 +144,26 @@ AudioBookBaySource._headers = async function (url) {
   }
   return headers;
 };
-AudioBookBaySource._document = function (response, detail, search) {
+AudioBookBaySource._document = function (response, options) {
   var html = response && typeof response.data === "string" ? response.data : "";
   if (html.length > 2000000) throw new Error("AudioBookBay returned an unusually large page. Try a narrower search.");
   if (!response || response.status < 200 || response.status >= 400 || !html) return null;
   var doc = cinder.parseHTML(html), main = doc.querySelector("#content");
   if (!main) return null;
-  // A redirected homepage also contains .postTitle results. Search must have
-  // the site's search heading before accepting or caching those posts.
-  if (search && !main.querySelector(".archiveTitle")) return null;
-  if (main.querySelector(detail ? ".postTitle h1" : ".postTitle h2 a")) return doc;
-  if (!detail && main.querySelector(".archiveTitle") && /Please try again with another query/i.test(main.text())) return doc;
+  // The homepage also contains posts. Never cache it as a search or tag feed.
+  if ((options.search || options.tagPath) && !main.querySelector(".archiveTitle")) return null;
+  if (options.tagPath) {
+    var canonical = doc.querySelector('link[rel="canonical"]');
+    if (canonical) {
+      var path = (canonical.attr("href") || "").replace(/^https?:\/\/[^/]+/i, "");
+      if (path.toLowerCase() !== options.tagPath.toLowerCase()) return null;
+    }
+  }
+  if (main.querySelector(options.detail ? ".postTitle h1" : ".postTitle h2 a")) return doc;
+  if (!options.detail && main.querySelector(".archiveTitle") && /Please try again with another query/i.test(main.text())) return doc;
   return null;
 };
-AudioBookBaySource._browserPage = function (url, headers, detail, browse, search, deadline) {
+AudioBookBaySource._browserPage = function (url, headers, detail, browse, requireArchive, deadline) {
   if (this._browserPending >= 4) return Promise.reject(new Error("AudioBookBay is busy. Retry shortly."));
   var self = this, previous = this._browserTail || Promise.resolve();
   this._browserPending++;
@@ -161,7 +172,7 @@ AudioBookBaySource._browserPage = function (url, headers, detail, browse, search
     var timeout = Math.min(browse ? 4000 : 6000, deadline - Date.now());
     if (timeout < 500) throw new Error("AudioBookBay browser search timed out. Retry shortly.");
     headers["X-Cinder-Suppress-Interactive"] = "1";
-    headers["X-Cinder-Wait-For-Selector"] = detail ? "#content .postTitle h1" : search ? "#content .archiveTitle" : "#content .postTitle h2, #content .archiveTitle";
+    headers["X-Cinder-Wait-For-Selector"] = detail ? "#content .postTitle h1" : requireArchive ? "#content .archiveTitle" : "#content .postTitle h2, #content .archiveTitle";
     headers["X-Cinder-Min-Wait-Ms"] = "300";
     headers["X-Cinder-Max-Wait-Ms"] = String(Math.max(300, timeout - 1000));
     headers["X-Cinder-Visible-Layout"] = "1";
@@ -178,8 +189,9 @@ AudioBookBaySource._browserPage = function (url, headers, detail, browse, search
     throw error;
   });
 };
-AudioBookBaySource._page = async function (url, detail, browse, search) {
+AudioBookBaySource._page = async function (url, options) {
   if (this._cooldownUntil > Date.now()) throw new Error("AudioBookBay is limiting requests. Wait a moment, then retry.");
+  var browse = options.browse, detail = options.detail;
   var deadline = Date.now() + (browse ? 8500 : 13500);
   var headers = await this._headers(url), response = null;
   try { response = await cinder.fetch(url, { headers: headers, timeout: browse ? 4000 : 5500 }); } catch (_) {}
@@ -188,15 +200,17 @@ AudioBookBaySource._page = async function (url, detail, browse, search) {
     throw new Error("AudioBookBay is limiting requests. Wait 30 seconds, then retry.");
   }
   if (detail && response && response.status === 404) throw new Error("This AudioBookBay release is no longer available.");
-  var doc = this._document(response, detail, search);
+  if (options.tagPath && response && response.status === 404) return null;
+  var doc = this._document(response, options);
   if (doc) return doc;
   // One bounded hidden-browser fallback; manual verification remains an explicit setting.
   if (typeof cinder.fetchBrowser === "function") {
     try {
-      response = await this._browserPage(url, headers, detail, browse, search, deadline);
+      response = await this._browserPage(url, headers, detail, browse, options.search || options.tagPath, deadline);
     } catch (_) { response = null; }
     if (this._cooldownUntil > Date.now()) throw new Error("AudioBookBay is limiting requests. Wait a moment, then retry.");
-    doc = this._document(response, detail, search);
+    if (options.tagPath && response && response.status === 404) return null;
+    doc = this._document(response, options);
     if (doc) return doc;
   }
   throw new Error("AudioBookBay did not return a readable page. Open extension settings > Verify Website, complete any website check, then retry.");
@@ -261,30 +275,88 @@ AudioBookBaySource._listing = function (doc, base) {
   }
   return result;
 };
-AudioBookBaySource._list = async function (query, page, category, browse) {
+AudioBookBaySource._list = async function (query, page, kind, slug) {
   // The website redirects capitalized query values to its homepage. Normalize
   // only the request/cache key; leave release titles and stable IDs untouched.
   var self = this, base = await this._base(), q = this._text(query).toLowerCase().slice(0, 50);
   var number = Number(page), n = isFinite(number) && number > 1 ? Math.min(500, Math.floor(number)) : 1;
-  var path = category ? "/audio-books/type/" + category + "/" : "/";
+  var path = slug ? "/audio-books/" + kind + "/" + slug + "/" : "/";
   if (n > 1) path += "page/" + n + "/";
   var url = base + path + (q ? "?s=" + encodeURIComponent(q) : ""), key = "list:" + url;
   var cached = this._get(key);
   if (cached) return JSON.parse(JSON.stringify(cached));
   var results = await this._single(key, async function () {
-    return self._remember(key, self._listing(await self._page(url, false, browse, !!q), base), 30000);
+    var doc = await self._page(url, { browse: !!kind, search: !!q, tagPath: kind === "tag" ? path : "" });
+    return doc ? self._remember(key, self._listing(doc, base), 30000) : [];
   });
   return JSON.parse(JSON.stringify(results));
 };
-AudioBookBaySource.search = function (query, page) { return this._list(cinderAudiobookCatalogQuery(query), page, "", false); };
+AudioBookBaySource.search = function (query, page) { return this._list(cinderAudiobookCatalogQuery(query), page); };
+
+// Keep existing category IDs separate from keyword archives, even for names like Fantasy.
+AudioBookBaySource._categories = [
+  ["general-fiction", "Fiction"], ["fantasy", "Fantasy"], ["mystery", "Mystery"], ["sci-fi", "Science Fiction"]
+];
+AudioBookBaySource._suggestedTags = [
+  "LitRPG", "Progression Fantasy", "Epic Fantasy", "Urban Fantasy", "Space Opera",
+  "Time Travel", "Romantasy", "Cozy Mystery", "Psychological Thriller", "True Crime"
+];
+AudioBookBaySource._tagSlug = function (name) {
+  if (!name || /[^\w \u00c0-\uffff'\u2019&-]/.test(name)) return "";
+  var slug = encodeURIComponent(name.toLowerCase().replace(/['\u2019]/g, "").replace(/[- &]+/g, "-"));
+  return slug.length <= 150 && !/^-|-$/.test(slug) ? slug : "";
+};
+AudioBookBaySource._tag = function (input) {
+  var raw = input.trim();
+  if (!raw || raw.length > 320) return null;
+  // A pasted link contributes only its slug. Requests always use the selected website.
+  var link = /^(?:https:\/\/(?:www\.)?audiobookbay\.[a-z]{2,12})?\/audio-books\/tag\/([^/?#]+)(?:\/page\/\d+)?\/?$/i.exec(raw);
+  try {
+    var name = link ? decodeURIComponent(link[1]) : raw.replace(/^#/, "");
+    name = this._text(name);
+    var slug = this._tagSlug(name);
+    if (!slug) return null;
+    if (!/[A-Z ]/.test(name)) name = name.replace(/-+/g, " ");
+    var title = name === name.toLowerCase() ? name.replace(/(^| )[a-z]/g, function (s) { return s.toUpperCase(); }) : name;
+    return { id: "tag:" + slug, title: title, type: "genres", icon: "pricetag-outline" };
+  } catch (_) { return null; }
+};
 AudioBookBaySource.getDiscoverSections = async function () {
-  return [{ id: "latest", title: "Latest Audiobooks", type: "latest" },
-    { id: "general-fiction", title: "Fiction", type: "genres" }, { id: "fantasy", title: "Fantasy", type: "genres" },
-    { id: "mystery", title: "Mystery", type: "genres" }, { id: "sci-fi", title: "Science Fiction", type: "genres" }];
+  var sections = [{ id: "latest", title: "Latest Audiobooks", type: "latest" }];
+  this._categories.forEach(function (row) { sections.push({ id: row[0], title: row[1], type: "genres" }); });
+  var custom = "", suggested = true;
+  try {
+    if (cinder.store && typeof cinder.store.get === "function") {
+      custom = await cinder.store.get("browseTags") || "";
+      suggested = String(await cinder.store.get("suggestedTags")) !== "false";
+    }
+  } catch (_) { /* Keep the standard sections available if settings cannot be read. */ }
+  var seen = new Set(), self = this;
+  function addTag(input) {
+    var tag = self._tag(input);
+    if (!tag || seen.has(tag.id)) return;
+    seen.add(tag.id);
+    if (self._categories.some(function (row) { return row[1].toLowerCase() === tag.title.toLowerCase(); })) tag.title += " (tag)";
+    sections.push(tag);
+  }
+  // Reserve space for the suggestions within Cinder's 100-section cache.
+  var tags = typeof custom === "string" ? custom.split(/[,\r\n]/) : [];
+  var limit = 100 - sections.length - this._suggestedTags.length;
+  for (var i = 0; i < tags.length && seen.size < limit; i++) addTag(tags[i]);
+  if (suggested) this._suggestedTags.forEach(addTag);
+  return sections;
 };
 AudioBookBaySource.getDiscoverItems = function (section, page) {
-  if (["latest", "general-fiction", "fantasy", "mystery", "sci-fi"].indexOf(section) < 0) return Promise.resolve([]);
-  return this._list("", page, section === "latest" ? "" : section, true);
+  if (section === "latest") return this._list("", page, "latest");
+  if (this._categories.some(function (row) { return row[0] === section; })) return this._list("", page, "type", section);
+  // A saved shelf must resolve by its stable ID even after reordering or editing settings.
+  if (typeof section === "string" && section.indexOf("tag:") === 0 && section.length <= 154) {
+    var slug = section.slice(4);
+    try {
+      if (slug && this._tagSlug(decodeURIComponent(slug)) === slug) return this._list("", page, "tag", slug);
+    } catch (_) { /* Invalid encoding in an imported shelf ID. */ }
+  }
+  return Promise.resolve([]);
 };
 AudioBookBaySource._hash = function (value) {
   var hash = this._text(value);
@@ -340,7 +412,7 @@ AudioBookBaySource._detail = async function (id) {
   var base = await this._base(), key = "detail:" + base + path, cached = this._get(key);
   if (cached) return cached;
   return this._single(key, async function () {
-    var doc = await self._page(base + path, true, false), post = doc.querySelector("#content .post");
+    var doc = await self._page(base + path, { detail: true }), post = doc.querySelector("#content .post");
     var item = post && self._item(post, base, path);
     if (!item) throw new Error("AudioBookBay returned no readable release details.");
     // Details may display even when a torrent has been removed; resolution reports that separately.

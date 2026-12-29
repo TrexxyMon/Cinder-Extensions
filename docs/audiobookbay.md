@@ -6,11 +6,40 @@ Public extension for audiobook-capable Cinder builds. Search, details, browsing 
 - Version 0.1.2 normalizes request queries to lowercase because the current website redirects capitalized searches to its homepage. Displayed metadata and release IDs are unchanged. Search responses must contain the search heading, so an unexpected homepage redirect cannot become unrelated results or a cached success.
 - Version 0.1.1 adds `availabilityLabel: "Seeders"`, with generic `availability` and legacy `seeders` counts when the page contains an explicit Seeds/Seeders statistic. Live search/detail pages inspected on 2026-11-03 did not publish those counts, so they remain unknown rather than a fabricated zero. No per-result tracker or third-party requests were added.
 - Details add the site's synopsis and narrator when available. Metadata is the release's own data and may be inaccurate; actual debrid files determine the downloaded audio tracks.
-- Latest Audiobooks, Fiction, Fantasy, Mystery and Science Fiction are optional Discover shelves. Nothing is added automatically.
+- Latest Audiobooks, Fiction, Fantasy, Mystery and Science Fiction keep their existing shelf IDs. Keyword tags are also available in Browse and Audiobook Discovery. You choose which shelves appear on Home.
 - Downloads require a connected debrid provider that supports torrents. The extension returns a magnet from the release's validated info hash and trackers. Cinder owns the provider selection, file selection, download/import and playback.
 - It never follows advertisements labeled Direct Download, downloads sample audio as the book, supplies HTML as a file, or invents a single-track filename for a multifile torrent.
 - Website checks can be completed using Verify Website in extension settings. Public pages currently work without signing in. If access changes, sign in or verify in that browser when the website asks; no credentials are stored in this extension.
 - A Website setting allows an explicitly selected future AudioBookBay HTTPS mirror. Only `audiobookbay.lu` was verified during implementation; the extension does not automatically probe unverified mirrors.
+
+## Browse by tag and add a shelf
+
+Version `0.1.7-cinder` uses the existing Cinder 1.2.4 Browse and Discovery controls.
+Update the extension in place. Open AudioBookBay in **Browse** and swipe the
+section row to see LitRPG, Progression Fantasy, Epic Fantasy, Urban Fantasy,
+Space Opera, Time Travel, Romantasy, Cozy Mystery, Psychological Thriller and
+True Crime.
+
+1. For other tags, open **Settings → Extensions → AudioBookBay** and edit
+   **Custom tag shelves**. Enter names such as `Found Family, Historical Fiction`
+   or paste a keyword link such as `https://audiobookbay.lu/audio-books/tag/found-family/`.
+   Separate entries with commas or new lines. For unusual spellings, use the
+   keyword link on a release page. Category links use a different path.
+2. Leave **Show suggested tags** on to see the ten suggestions after your
+   custom tags, or turn it off to hide them. Tap **Save** and reopen Browse.
+3. To put a tag on Home, open **Settings → Discovery Settings → Audiobooks**.
+   Tap **Refresh** beside **Extension Browse Shelves**, then **+ Add** beside
+   the tag. Remove a Home shelf separately in Discovery Settings.
+
+The extension keeps up to 85 distinct custom tags in the order entered.
+Repeated names and links for the same tag share a single shelf. A keyword
+that also names a category appears with “(tag)” after its name. Keep the tag
+in Browse for the Home shelf's full-list shortcut. Editing the list leaves
+saved Home shelves in place.
+
+Listing the options makes no website requests. Opening a tag loads that
+keyword archive on the selected website, one page at a time. A missing tag
+can return an empty shelf. Check its keyword link if that happens.
 
 ## Compatibility and performance
 
@@ -41,7 +70,7 @@ $env:CINDER_APP = 'C:\path\to\cinder'
 node --test tests/audiobookbay.test.cjs
 ```
 
-Captured live pages are local research artifacts, not repository fixtures. The two optional captured-page tests skip if those artifacts are absent. All synthetic regression cases still run.
+Captured pages stay local. Set `ABB_CAPTURE_DIR` to their directory or put them in `live/`. The two optional captured-page tests skip if those artifacts are absent. All synthetic regression cases still run.
 
 Still required: Expo search/details/verification UI, installed iOS and Android debrid download/import/playback, multifile/collection selection, and provider-specific streaming checks using authorized content. Static parser tests do not establish those device outcomes.
 
