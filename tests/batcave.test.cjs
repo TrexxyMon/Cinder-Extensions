@@ -16,6 +16,77 @@ function load(response, browser = true) {
   return { source: context.__cinderExport, requests, context };
 }
 
+const readerApi = 'https://batcave.biz/engine/ajax/controller.php?mod=api&action=reader/getChapterData';
+const preview = html({ news_id: 100, chapter_id: 200, rk: 'fixture', pages: 3,
+  images: ['/cover.jpg', '/grey-2.jpg', '/grey-3.jpg'] });
+const full = { news_id: 100, chapter_id: 200, pages: 3,
+  images: ['/cover.jpg', '/pages/second.jpg?x=abc%2Fdef&v=1', '/pages/third.webp', '/extra.jpg'] };
+function capture(data, url = readerApi) {
+  return { status: 200, data: JSON.stringify({ url, body: JSON.stringify({ success: true, data }) }) };
+}
+
+test('uses the completed reader list for every page and shares a concurrent chapter open', async () => {
+  const { source, requests, context } = load(preview);
+  const calls = [];
+  const chapter = '/reader/100/200?key=preserved';
+  context.cinder.fetchBrowserCaptured = async (url, options) => {
+    calls.push({ url, options });
+    return capture(full);
+  };
+  const [pages, again] = await Promise.all([source.getPages(chapter), source.getPages(chapter)]);
+  assert.equal(source.pageCachePolicy, 'none');
+  assert.equal(requests.length, 0, 'never read the preview list first');
+  assert.deepEqual(plain(pages.map(page => page.url)), full.images.slice(0, 3).map(path => source.BASE_URL + path));
+  assert.deepEqual(plain(again), plain(pages));
+  assert.ok(pages.every(page => page.headers.Referer === source.BASE_URL + chapter));
+  await source.getPages(chapter);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, source.BASE_URL + chapter);
+  assert.equal(calls[0].options.headers['X-Cinder-Capture-Url-Includes'], 'getChapterData');
+  assert.equal(calls[0].options.headers['User-Agent'], undefined);
+  assert.equal(calls[0].options.headers['X-Cinder-Min-Wait-Ms'], undefined);
+  assert.equal(calls[0].options.headers['X-Cinder-Visible-Layout'], '1');
+});
+
+test('accepts encoded same-site reader actions and refreshes short-lived image URLs', async () => {
+  const { source, context } = load(preview);
+  let now = 100, call = 0;
+  context.Date = { now: () => now };
+  context.cinder.fetchBrowserCaptured = async () => capture({ pages: '1', images: [{ src: '/file?v=' + ++call }] },
+    '/engine/ajax/controller.php?action=reader%2FgetChapterData&mod=api');
+  const open = async key => (await source.getPages('/reader/100/200?k=' + key))[0].url;
+  assert.equal(await open('a'), source.BASE_URL + '/file?v=1');
+  assert.equal(await open('b'), source.BASE_URL + '/file?v=2');
+  now += 31000;
+  assert.equal(await open('b'), source.BASE_URL + '/file?v=3');
+});
+
+test('rejects incomplete or failed captures without falling back to the grey inline pages or caching failures', async () => {
+  const { source, context, requests } = load(preview);
+  const failed = [
+    { status: 0, data: '' }, { status: 200, data: preview }, { status: 200, data: 'malformed' },
+    { status: 200, data: JSON.stringify({ url: readerApi, body: '{"success":false,"error":"Invalid parameters"}' }) },
+    capture(full, readerApi.replace('batcave.biz', 'other.example')),
+    capture(full, readerApi.replace('reader/getChapterData', 'other/getChapterData')),
+    capture({ ...full, chapter_id: 201 }), capture({ ...full, news_id: 99 }),
+    capture({ ...full, pages: 5 }), capture({ ...full, images: ['/ok.jpg', '', '/3.jpg'] }),
+    capture({ ...full, images: ['/1.jpg', '/duplicate.jpg', '/duplicate.jpg'] }),
+  ];
+  for (const result of failed) {
+    context.cinder.fetchBrowserCaptured = async () => result;
+    await assert.rejects(source.getPages('/reader/100/200'), /Verify Website|incomplete chapter/);
+  }
+  context.cinder.fetchBrowserCaptured = async () => capture(full);
+  assert.equal((await source.getPages('/reader/100/200')).length, 3);
+  assert.equal(requests.length, 0);
+});
+
+test('an older host must not turn an unready reader into a grey offline chapter', async () => {
+  const { source, requests } = load(preview, false);
+  await assert.rejects(source.getPages('/reader/100/200'), /Update Cinder/);
+  assert.equal(source._getCachedHtml(requests[0].url), '');
+});
+
 function detailsHtml(image, link = '') {
   return '<header class="page__header"><h1>Cover fixture</h1></header><div class="page__poster img-wide">' +
     (link ? '<a href="' + link + '">' + image + '</a>' : image) + '</div>';
@@ -159,7 +230,7 @@ test('manifest advertises the same update as the script without changing compati
   const { source } = load('');
   const repo = JSON.parse(readFileSync(path.join(__dirname, '..', 'repo.json'), 'utf8'));
   const item = repo.extensions.find(item => item.id === source.id);
-  assert.equal(source.version, '0.2.4-cinder');
+  assert.equal(source.version, '0.2.5-cinder');
   assert.equal(item.version, source.version);
   assert.equal(item.minCinderVersion, '2.0.0');
 });

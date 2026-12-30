@@ -2,7 +2,7 @@ var BatCave = {};
 
 BatCave.id = "batcave";
 BatCave.name = "BatCave";
-BatCave.version = "0.2.4-cinder";
+BatCave.version = "0.2.5-cinder";
 BatCave.icon = "BC";
 BatCave.description = "Read western comics from BatCave. No debrid required.";
 BatCave.contentType = "comics";
@@ -19,6 +19,10 @@ BatCave.capabilities = {
 BatCave.BASE_URL = "https://batcave.biz";
 BatCave._htmlCache = {};
 BatCave._htmlCacheTtlMs = 120000;
+// The reader supplies session-specific page URLs. Keep them out of the
+// host's persistent page cache and share only a short-lived successful load.
+BatCave.pageCachePolicy = "none";
+BatCave._readerRequests = Object.create(null);
 
 BatCave._headers = function(extra) {
   var headers = {
@@ -548,17 +552,58 @@ BatCave.getChapters = async function(mangaId) {
   });
 };
 
-BatCave.getPages = async function(chapterId) {
-  var path = this._pathFromUrl(chapterId);
-  var url = this._absUrl(path);
-  var html = await this._fetchCachedHtml(url, {
-    browserHeaders: {
-      "X-Cinder-Wait-For-Selector": ".reader-root",
-      "X-Cinder-Min-Wait-Ms": "600",
-      "X-Cinder-Max-Wait-Ms": "18000",
-    },
+// The initial HTML can contain a real cover followed by striped previews.
+// Let the website open the chapter in Cinder's browser and use the completed
+// page list delivered to that reader. Never fall back to previews on errors.
+BatCave._readerData = async function(url) {
+  if (typeof cinder.fetchBrowserCaptured !== "function") {
+    var html = await this._fetchCachedHtml(url, {
+      browserHeaders: {
+        "X-Cinder-Wait-For-Selector": ".reader-root",
+        "X-Cinder-Min-Wait-Ms": "600",
+        "X-Cinder-Max-Wait-Ms": "18000",
+      },
+    });
+    var legacy = this._extractData(html);
+    if (legacy && (legacy.rk || legacy.rp || legacy.rv != null)) {
+      delete this._htmlCache[url];
+      throw new Error("This BatCave chapter requires browser support. Update Cinder and reopen it.");
+    }
+    return legacy;
+  }
+  var headers = this._browserHeaders({
+    "X-Cinder-Capture-Url-Includes": "getChapterData",
+    "X-Cinder-Visible-Layout": "1",
+    "X-Cinder-Max-Wait-Ms": "18000",
   });
-  var data = this._extractData(html);
+  delete headers["X-Cinder-Min-Wait-Ms"];
+  var failure = "BatCave did not finish loading this chapter. Open extension settings > Verify Website, then retry.";
+  var payload;
+  try {
+    var response = await cinder.fetchBrowserCaptured(url, { headers: headers });
+    if (!response || response.status !== 200) throw new Error();
+    // The WebView returns {url, body} serialized as a string. It can also
+    // return raw HTML when the capture bridge is unavailable; reject it.
+    var captured = JSON.parse(response.data);
+    var endpoint = /^(?:https:\/\/batcave\.biz)?\/engine\/ajax\/controller\.php\?([^#]*)$/i.exec(captured.url);
+    if (!endpoint || !/(?:^|&)action=reader(?:\/|%2[fF])getChapterData(?:&|$)/.test(endpoint[1])) throw new Error();
+    payload = JSON.parse(captured.body);
+  } catch (err) {
+    throw new Error(failure);
+  }
+  var data = payload && payload.data;
+  if (!data || payload.success === false || !Array.isArray(data.images)) throw new Error(failure);
+  var ids = /\/reader\/(\d+)\/(\d+)(?:[/?#]|$)/.exec(url);
+  if (ids && ((data.news_id != null && String(data.news_id) !== ids[1]) ||
+              (data.chapter_id != null && String(data.chapter_id) !== ids[2]))) throw new Error(failure);
+  if (data.broken) throw new Error("BatCave marks this chapter as unavailable.");
+  if (typeof data.pages === "string" && /^\d+$/.test(data.pages)) data.pages = Number(data.pages);
+  if (!Number.isInteger(data.pages) || data.pages <= 0 || data.pages > data.images.length) throw new Error(failure);
+  return data;
+};
+
+BatCave._loadPages = async function(url) {
+  var data = await this._readerData(url);
   if (!data || !Array.isArray(data.images)) {
     throw new Error("BatCave page data script not found.");
   }
@@ -582,7 +627,25 @@ BatCave.getPages = async function(chapterId) {
   if (pages.length === 0) {
     throw new Error(data.broken ? "BatCave marks this chapter as unavailable." : "BatCave returned no pages for this chapter.");
   }
+  if (typeof cinder.fetchBrowserCaptured === "function" && pages.length !== data.pages) {
+    throw new Error("BatCave returned an incomplete chapter. Reopen the chapter to retry.");
+  }
   return pages;
+};
+
+BatCave.getPages = async function(chapterId) {
+  var url = this._absUrl(this._pathFromUrl(chapterId));
+  var recent = this._recentReader;
+  if (recent && recent.url === url && Date.now() - recent.time < 30000) return recent.pages;
+  if (this._readerRequests[url]) return this._readerRequests[url];
+  try {
+    this._readerRequests[url] = this._loadPages(url);
+    var pages = await this._readerRequests[url];
+    this._recentReader = { url: url, time: Date.now(), pages: pages };
+    return pages;
+  } finally {
+    delete this._readerRequests[url];
+  }
 };
 
 BatCave.getSettings = function() {
