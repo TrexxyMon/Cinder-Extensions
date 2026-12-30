@@ -554,11 +554,11 @@
                        {
                            "id":  "batcave",
                            "name":  "BatCave",
-                           "version":  "0.2.5-cinder",
+                           "version":  "0.2.6-cinder",
                            "description":  "Read western comics from BatCave. No debrid required.",
                            "language":  "English",
                            "contentType":  "comics",
-                           "scriptUrl":  "https://cdn.jsdelivr.net/gh/TrexxyMon/Cinder-Extensions@6f083d8c61ec79f97fc92b0362aadf50437f7907/batcave.js",
+                           "scriptUrl":  "https://cdn.jsdelivr.net/gh/TrexxyMon/Cinder-Extensions@4ef10611837e1c9c0bd2b6b9871d3d4d5971f3a7/batcave.js",
                            "minCinderVersion":  "2.0.0",
                            "contentTypes":  [
                                                 "comic"
