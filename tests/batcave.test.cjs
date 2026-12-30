@@ -25,6 +25,90 @@ function capture(data, url = readerApi) {
   return { status: 200, data: JSON.stringify({ url, body: JSON.stringify({ success: true, data }) }) };
 }
 
+// Exercise the actual injected script across both browser navigations.
+// The live reader keeps only a small window of <img src> elements mounted.
+function liveReader({ count = 47, change = true, wrongChapter = false, redirect = false, broken = false } = {}) {
+  const { source, requests, context } = load(preview);
+  const real = Array.from({ length: count }, (_, i) => 'https://img.batcave.biz/' + i + '.webp?x=1&y=2');
+  const initial = { news_id: 17279, chapter_id: 116347, pages: count, images: [
+    real[0], ...real.slice(1).map((_, i) => 'https://img.batcave.biz/grey-' + i), 'extra',
+  ] };
+  let now = 0;
+  context.cinder.fetchBrowserCaptured = async () => assert.fail('a browser capture would time out');
+  context.cinder.executeBrowserScript = async ({ source: page, inject, storage }) => {
+    assert.equal(page.baseUrl, source.BASE_URL + '/');
+    assert.ok(page.loadImages && page.loadCSS);
+    assert.deepEqual(plain(storage), { cookies: [] });
+    let target;
+    vm.runInNewContext(inject, {
+      document: { getElementById: id => page.html.includes('id="' + id + '"') },
+      location: { replace: url => { target = url; } },
+    });
+    requests.push(target);
+    const pageData = { ...initial, images: initial.images.slice(0, count), broken };
+    if (wrongChapter) pageData.chapter_id++;
+    const result = await vm.runInNewContext(inject, {
+      URL, location: new URL(redirect ? target.replace('batcave.biz', 'other.example') : target),
+      window: { __DATA__: pageData },
+      document: {
+        getElementById: () => null,
+        scripts: [{ textContent: 'window.__DATA__ = ' + JSON.stringify(initial) + ';' + trimScript }],
+        querySelector(selector) {
+          const n = Number(/data-page="(\d+)"/.exec(selector)[1]);
+          return n > 3 ? null : { getAttribute: key => key === 'src' ? pageData.images[n - 1] : null };
+        },
+      },
+      Date: { now: () => now },
+      setTimeout(fn, ms) {
+        now += ms;
+        if (change && now >= 400) pageData.images = real;
+        fn();
+      },
+    });
+    return { result };
+  };
+  return { source, requests, real };
+}
+
+test('opens the full live Hitman reader even if no chapter request is captured and only three images have src', async () => {
+  const { source, requests, real } = liveReader();
+  const id = '/reader/17279/116347?x=1&y=2';
+  const [a, b] = await Promise.all([source.getPages(id), source.getPages(id)]);
+  assert.deepEqual(plain(a.map(p => p.url)), real);
+  assert.equal(a, b);
+  assert.deepEqual(requests, [source.BASE_URL + id]);
+  assert.ok(a.every(p => p.headers.Referer === source.BASE_URL + id));
+});
+
+test('accepts a single-page live issue without waiting for a second image', async () => {
+  const { source, real } = liveReader({ count: 1 });
+  const pages = await source.getPages('/reader/17279/116347');
+  assert.deepEqual(plain(pages.map(p => p.url)), real);
+});
+
+test('rejects static previews, mismatched chapters and redirects without caching a failed read', async () => {
+  for (const option of [{ change: false }, { wrongChapter: true }, { redirect: true }, { broken: true }]) {
+    const { source, requests } = liveReader(option);
+    for (let i = 0; i < 2; i++) {
+      await assert.rejects(source.getPages('/reader/17279/116347'), /Verify Website|unavailable/);
+    }
+    assert.equal(requests.length, 2);
+  }
+});
+
+test('limits live navigation and returned images to the requested source', async () => {
+  const { source, context } = load(preview);
+  let calls = 0;
+  context.cinder.executeBrowserScript = async () => {
+    calls++;
+    return { result: { news_id: 100, chapter_id: 200, pages: 1, images: ['https://other.example/1.jpg'] } };
+  };
+  await assert.rejects(source.getPages('/other/100/200'), /Invalid BatCave/);
+  assert.equal(calls, 0);
+  await assert.rejects(source.getPages('/reader/100/200'), /Verify Website/);
+  assert.equal(calls, 1);
+});
+
 test('uses the completed reader list for every page and shares a concurrent chapter open', async () => {
   const { source, requests, context } = load(preview);
   const calls = [];
@@ -230,7 +314,7 @@ test('manifest advertises the same update as the script without changing compati
   const { source } = load('');
   const repo = JSON.parse(readFileSync(path.join(__dirname, '..', 'repo.json'), 'utf8'));
   const item = repo.extensions.find(item => item.id === source.id);
-  assert.equal(source.version, '0.2.5-cinder');
+  assert.equal(source.version, '0.2.6-cinder');
   assert.equal(item.version, source.version);
   assert.equal(item.minCinderVersion, '2.0.0');
 });
