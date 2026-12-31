@@ -2,7 +2,7 @@ var BatCave = {};
 
 BatCave.id = "batcave";
 BatCave.name = "BatCave";
-BatCave.version = "0.2.6-cinder";
+BatCave.version = "0.2.7-cinder";
 BatCave.icon = "BC";
 BatCave.description = "Read western comics from BatCave. No debrid required.";
 BatCave.contentType = "comics";
@@ -593,7 +593,8 @@ BatCave._liveReader = async function(url) {
             if (images[j] === initial.images[j]) ready = false;
           }
           if (ready) return resolve({
-            news_id: data.news_id, chapter_id: data.chapter_id, pages: count, images: images.slice()
+            news_id: data.news_id, chapter_id: data.chapter_id, pages: count, images: images.slice(),
+            android: typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent)
           });
         }
         setTimeout(read, 100);
@@ -695,19 +696,97 @@ BatCave._loadPages = async function(url) {
       pages.length !== data.pages) {
     throw new Error("BatCave returned an incomplete chapter. Reopen the chapter to retry.");
   }
-  return pages;
+  // Only switch transports when this Android client actually fails. Keep
+  // working native clients, iOS and older hosts on the ordinary URL list.
+  var browser = false;
+  if (data.android === true && typeof cinder.executeBrowserScript === "function" &&
+      typeof cinder.fetchBase64 === "function" && typeof Symbol === "function" && Symbol.asyncIterator &&
+      pages.every(function(page) { return /^https:\/\/img\.batcave\.biz\//i.test(page.url); })) {
+    try {
+      var probe = await cinder.fetchBase64(pages[0].url, { headers: pages[0].headers, timeout: 7000 });
+      browser = !!probe && probe.status === 403;
+    } catch (_) { /* An inconclusive check leaves the native path intact. */ }
+  }
+  return { pages: pages, browser: browser };
+};
+
+// Use the reader's ordinary cross-origin image access. Only return image
+// bytes the browser can read, with no cookies or session headers exported.
+BatCave._browserBatch = async function(chapter, pages) {
+  var urls = pages.map(function(page) { return page.url; });
+  var script = String.raw`(async function(urls) {
+    if (location.origin !== "https://batcave.biz") return null;
+    return Promise.all(urls.map(async function(url) {
+      var limit = 6 * 1024 * 1024;
+      var controller = new AbortController();
+      var timer = setTimeout(function() { controller.abort(); }, 15000);
+      try {
+        var response = await fetch(url, { redirect: "error", signal: controller.signal });
+        if (!response.ok || Number(response.headers.get("content-length")) > limit) return null;
+        var blob = await response.blob();
+        if (!/^image\/(webp|jpeg|png|gif|avif)$/i.test(blob.type) || !blob.size || blob.size > limit) return null;
+        return await new Promise(function(resolve) {
+          var reader = new FileReader();
+          reader.onload = function() { resolve(reader.result); };
+          reader.onerror = reader.onabort = function() { resolve(null); };
+          reader.readAsDataURL(blob);
+        });
+      } catch (_) {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    }));
+  })(` + JSON.stringify(urls) + ")";
+  var images;
+  try {
+    var response = await cinder.executeBrowserScript({
+      source: { html: "<!doctype html><html><body></body></html>", baseUrl: chapter, loadCSS: false, loadImages: false },
+      inject: script, storage: { cookies: [] },
+    });
+    images = response && response.result;
+  } catch (_) { /* Keep the original page positions on a browser timeout. */ }
+  if (!Array.isArray(images) || images.length !== pages.length) return pages;
+  // A bad page must not truncate a stream or shift later page numbers.
+  // Explicit empty headers stop the reader inheriting a prior HTTP request.
+  return pages.map(function(page, index) {
+    var image = images[index];
+    return typeof image === "string" && /^data:image\/(webp|jpeg|png|gif|avif);base64,[a-z0-9+/]/i.test(image)
+      ? { url: image, headers: {} } : page;
+  });
+};
+
+// A fresh iterator per consumer. Neither the short-lived chapter cache nor
+// another reader keeps a copy of the inline images. The host calls return()
+// on chapter changes, so no future batch is requested after leaving.
+BatCave._readerPages = function(url, reader) {
+  if (!reader.browser) return reader.pages;
+  var cursor = 0;
+  var stopped = false;
+  return {
+    [Symbol.asyncIterator]: function() { return this; },
+    next: async function() {
+      if (stopped || cursor >= reader.pages.length) return { done: true };
+      var batch = reader.pages.slice(cursor, cursor + 2);
+      cursor += batch.length;
+      var images = await BatCave._browserBatch(url, batch);
+      if (stopped) return { done: true };
+      return { value: images, done: false };
+    },
+    return: async function() { stopped = true; return { done: true }; },
+  };
 };
 
 BatCave.getPages = async function(chapterId) {
   var url = this._absUrl(this._pathFromUrl(chapterId));
   var recent = this._recentReader;
-  if (recent && recent.url === url && Date.now() - recent.time < 30000) return recent.pages;
-  if (this._readerRequests[url]) return this._readerRequests[url];
+  if (recent && recent.url === url && Date.now() - recent.time < 30000) return this._readerPages(url, recent);
+  if (this._readerRequests[url]) return this._readerPages(url, await this._readerRequests[url]);
   try {
     this._readerRequests[url] = this._loadPages(url);
-    var pages = await this._readerRequests[url];
-    this._recentReader = { url: url, time: Date.now(), pages: pages };
-    return pages;
+    var reader = await this._readerRequests[url];
+    this._recentReader = { url: url, time: Date.now(), pages: reader.pages, browser: reader.browser };
+    return this._readerPages(url, reader);
   } finally {
     delete this._readerRequests[url];
   }

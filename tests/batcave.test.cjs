@@ -27,7 +27,7 @@ function capture(data, url = readerApi) {
 
 // Exercise the actual injected script across both browser navigations.
 // The live reader keeps only a small window of <img src> elements mounted.
-function liveReader({ count = 47, change = true, wrongChapter = false, redirect = false, broken = false } = {}) {
+function liveReader({ count = 47, change = true, wrongChapter = false, redirect = false, broken = false, userAgent = 'iPhone' } = {}) {
   const { source, requests, context } = load(preview);
   const real = Array.from({ length: count }, (_, i) => 'https://img.batcave.biz/' + i + '.webp?x=1&y=2');
   const initial = { news_id: 17279, chapter_id: 116347, pages: count, images: [
@@ -48,7 +48,7 @@ function liveReader({ count = 47, change = true, wrongChapter = false, redirect 
     const pageData = { ...initial, images: initial.images.slice(0, count), broken };
     if (wrongChapter) pageData.chapter_id++;
     const result = await vm.runInNewContext(inject, {
-      URL, location: new URL(redirect ? target.replace('batcave.biz', 'other.example') : target),
+      URL, navigator: { userAgent }, location: new URL(redirect ? target.replace('batcave.biz', 'other.example') : target),
       window: { __DATA__: pageData },
       document: {
         getElementById: () => null,
@@ -67,7 +67,7 @@ function liveReader({ count = 47, change = true, wrongChapter = false, redirect 
     });
     return { result };
   };
-  return { source, requests, real };
+  return { source, requests, real, context };
 }
 
 test('opens the full live Hitman reader even if no chapter request is captured and only three images have src', async () => {
@@ -84,6 +84,107 @@ test('accepts a single-page live issue without waiting for a second image', asyn
   const { source, real } = liveReader({ count: 1 });
   const pages = await source.getPages('/reader/17279/116347');
   assert.deepEqual(plain(pages.map(p => p.url)), real);
+});
+
+const androidChapter = '/reader/17279/116347';
+function androidReader({ userAgent = 'Mozilla/5.0 (Linux; Android 14)', status = 403, count = 5, failure } = {}) {
+  const fixture = liveReader({ count, userAgent });
+  const { context, source, real } = fixture;
+  const browser = context.cinder.executeBrowserScript;
+  const probes = [], reads = [];
+  context.cinder.fetchBase64 = async (url, options) => {
+    probes.push({ url, options });
+    if (status === 0) throw Error('offline');
+    return { status };
+  };
+  const inline = real.map((_, i) => 'data:image/webp;base64,' + Buffer.from('test-page-' + i).toString('base64'));
+  context.cinder.executeBrowserScript = async task => {
+    if (task.source.loadImages) return browser(task);
+    assert.equal(task.source.baseUrl, source.BASE_URL + androidChapter);
+    assert.deepEqual(plain(task.storage), { cookies: [] });
+    if (failure === 'timeout') throw Error('timeout');
+    const result = await vm.runInNewContext(task.inject, {
+      location: new URL(task.source.baseUrl), AbortController, setTimeout, clearTimeout,
+      fetch: async (url, options) => {
+        const i = real.indexOf(url);
+        assert.notEqual(i, -1);
+        assert.equal(options.redirect, 'error');
+        assert.equal(options.headers, undefined);
+        reads.push(i);
+        if (i === 0 && failure === 'network') throw Error('offline');
+        return {
+          ok: i !== 0 || failure !== 'denied',
+          headers: { get: () => null },
+          blob: async () => ({
+            type: i === 0 && failure === 'html' ? 'text/html' : 'image/webp',
+            size: i === 0 && failure === 'large' ? 10_000_000 : 32,
+            index: i,
+          }),
+        };
+      },
+      FileReader: class {
+        readAsDataURL(blob) {
+          this.result = inline[blob.index];
+          setTimeout(() => this.onload(), blob.index % 2 ? 0 : 5);
+        }
+      },
+    });
+    return { result: failure === 'short' ? [] : result };
+  };
+  return { ...fixture, reads, probes, inline };
+}
+
+test('Android image 403 streams browser images in order and keeps only URLs in the chapter cache', async () => {
+  const { source, real, probes, reads, inline } = androidReader();
+  const [a, b] = await Promise.all([source.getPages(androidChapter), source.getPages(androidChapter)]);
+  assert.equal(probes.length, 1);
+  assert.equal(probes[0].url, real[0]);
+  assert.equal(probes[0].options.headers.Referer, source.BASE_URL + androidChapter);
+  assert.deepEqual(reads, []);
+  assert.notEqual(a, b);
+  const batches = [];
+  for await (const chunk of a) batches.push(plain(chunk));
+  assert.deepEqual(batches.map(chunk => chunk.length), [2, 2, 1]);
+  assert.deepEqual(batches.flat(), inline.map(url => ({ url, headers: {} })));
+  assert.deepEqual(reads, [0, 1, 2, 3, 4]);
+  assert.deepEqual(plain(source._recentReader.pages.map(p => p.url)), real);
+  assert.equal((await b.next()).value[0].url, inline[0]);
+  await b.return();
+  assert.equal((await b.next()).done, true);
+  assert.deepEqual(reads, [0, 1, 2, 3, 4, 0, 1]);
+});
+
+test('cancelling while a browser batch is loading discards it and schedules no more reads', async () => {
+  const { source, reads } = androidReader();
+  const stream = await source.getPages(androidChapter);
+  const pending = stream.next();
+  await stream.return();
+  assert.equal((await pending).done, true);
+  assert.equal((await stream.next()).done, true);
+  assert.deepEqual(reads, [0, 1]);
+});
+
+test('browser errors, missing pages and non-images retain the original per-page retry slot', async () => {
+  for (const failure of ['denied', 'network', 'large', 'html', 'timeout', 'short']) {
+    const { source, real, inline } = androidReader({ failure, count: 3 });
+    const pages = [];
+    for await (const chunk of await source.getPages(androidChapter)) pages.push(...chunk);
+    assert.equal(pages.length, 3);
+    assert.equal(pages[0].url, real[0]);
+    assert.equal(pages[0].headers.Referer, source.BASE_URL + androidChapter);
+    if (failure !== 'timeout' && failure !== 'short') assert.equal(pages[2].url, inline[2]);
+  }
+});
+
+test('native image lists are unchanged on iOS, working Android, older hosts and inconclusive probes', async () => {
+  for (const options of [{ userAgent: 'iPhone' }, { status: 200 }, { status: 429 }, { status: 0 }, { legacy: true }]) {
+    const { source, real, probes, reads, context } = androidReader(options);
+    if (options.legacy) delete context.cinder.fetchBase64;
+    const pages = await source.getPages(androidChapter);
+    assert.equal(probes.length, options.userAgent || options.legacy ? 0 : 1);
+    assert.deepEqual(plain(pages.map(p => p.url)), real);
+    assert.deepEqual(reads, []);
+  }
 });
 
 test('rejects static previews, mismatched chapters and redirects without caching a failed read', async () => {
@@ -314,7 +415,7 @@ test('manifest advertises the same update as the script without changing compati
   const { source } = load('');
   const repo = JSON.parse(readFileSync(path.join(__dirname, '..', 'repo.json'), 'utf8'));
   const item = repo.extensions.find(item => item.id === source.id);
-  assert.equal(source.version, '0.2.6-cinder');
+  assert.equal(source.version, '0.2.7-cinder');
   assert.equal(item.version, source.version);
   assert.equal(item.minCinderVersion, '2.0.0');
 });
