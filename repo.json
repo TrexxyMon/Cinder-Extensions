@@ -538,11 +538,11 @@
                        {
                            "id":  "comichubfree",
                            "name":  "ComicHubFree",
-                           "version":  "0.1.5-cinder",
+                           "version":  "0.1.6-cinder",
                            "description":  "Read western comics from ComicHubFree.",
                            "language":  "English",
                            "contentType":  "comics",
-                           "scriptUrl":  "https://cdn.jsdelivr.net/gh/TrexxyMon/Cinder-Extensions@f3284e50be1339fca1896b5a89a9093e2ccff191/comichubfree.js",
+                           "scriptUrl":  "https://cdn.jsdelivr.net/gh/TrexxyMon/Cinder-Extensions@1a6c1304c23f05eba2cd6cc1678863259f2bd727/comichubfree.js",
                            "minCinderVersion":  "2.0.0",
                            "contentTypes":  [
                                                 "comic"
