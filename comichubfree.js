@@ -2,8 +2,9 @@ var ComicHubFree = {};
 
 ComicHubFree.id = "comichubfree";
 ComicHubFree.name = "ComicHubFree";
-ComicHubFree.version = "0.1.5-cinder";
+ComicHubFree.version = "0.1.6-cinder";
 ComicHubFree.icon = "CHF";
+ComicHubFree.pageCachePolicy = "none";
 ComicHubFree.description = "Read western comics from ComicHubFree.";
 ComicHubFree.contentType = "comics";
 ComicHubFree.contentTypes = ["comic"];
@@ -89,11 +90,35 @@ ComicHubFree._pathFromUrl = function(value) {
   }
 };
 
-ComicHubFree._fetchText = async function(url, headers) {
+ComicHubFree._retryAt = 0;
+
+ComicHubFree._header = function(response, name) {
+  var headers = response && response.headers || {};
+  var key = Object.keys(headers).find(function(k) { return k.toLowerCase() === name; });
+  return key ? String(headers[key]).trim() : "";
+};
+
+ComicHubFree._checkLimit = function(response) {
+  var now = Date.now();
+  if (response && response.status === 429) {
+    var retry = this._header(response, "retry-after");
+    var until = /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry);
+    this._retryAt = Math.max(this._retryAt, isFinite(until) && until > now ? until : now + 60000);
+  }
+  if (this._retryAt > now) {
+    var seconds = Math.ceil((this._retryAt - now) / 1000);
+    throw new Error("ComicHubFree is limiting requests (HTTP 429). Try again in " + seconds + " seconds.");
+  }
+};
+
+ComicHubFree._fetchText = async function(url, headers, signal) {
+  this._checkLimit();
   var res = await cinder.fetch(url, {
     headers: headers || this._headers(),
     timeout: 30000,
+    signal: signal,
   });
+  this._checkLimit(res);
   if (!res || res.status < 200 || res.status >= 300 || !res.data) {
     throw new Error("ComicHubFree request failed for " + url);
   }
@@ -131,55 +156,47 @@ ComicHubFree._isPageImageCandidate = function(tag, url, chapterUrl) {
   return (belongsToChapter && numericPagePath) || identifiedAsPage;
 };
 
-ComicHubFree._probeImage = async function(url, headers) {
-  try {
-    var res = await cinder.fetch(url, {
-      method: "HEAD",
-      headers: headers,
-      timeout: 8000,
-    });
-    if (!res || res.status === 0) return "unknown";
-    if (res.status === 404 || res.status === 410) return "dead";
-    if (res.status < 200 || res.status >= 300) return "unknown";
-    var contentType = "";
-    var responseHeaders = res.headers || {};
-    Object.keys(responseHeaders).forEach(function(key) {
-      if (key.toLowerCase() === "content-type") contentType = String(responseHeaders[key] || "");
-    });
-    if (contentType && !/^image\//i.test(contentType)) return "dead";
-    return "live";
-  } catch (error) {
-    return "unknown";
+// Numeric .jpg URLs can return HTTP 200 with the site's 80 x 104 PNG
+// instead of a comic. Check the actual bytes, independent of the file suffix.
+ComicHubFree._readImage = async function(page, sample, signal) {
+  if (signal && signal.aborted) throw new Error("Page request cancelled.");
+  this._checkLimit();
+  var binary = typeof cinder.fetchBase64 === "function";
+  var headers = Object.assign({}, page.headers);
+  if (binary && sample) headers.Range = "bytes=0-63";
+  var options = { headers: headers, timeout: 20000, signal: signal };
+  var res;
+  if (binary) {
+    res = await cinder.fetchBase64(page.url, options);
+  } else {
+    // Older extension hosts without binary fetch can still check the first
+    // image's metadata. Never probe every URL before opening a chapter.
+    options.method = "HEAD";
+    res = await cinder.fetch(page.url, options);
   }
-};
-
-ComicHubFree._filterLivePages = async function(pages) {
-  var filtered = [];
-  var deadCount = 0;
-  var unknownCount = 0;
-  var batchSize = 6;
-  for (var i = 0; i < pages.length; i += batchSize) {
-    var batch = pages.slice(i, i + batchSize);
-    var checks = await Promise.all(batch.map(async function(page) {
-      return {
-        page: page,
-        state: await ComicHubFree._probeImage(page.url, page.headers),
-      };
-    }));
-    checks.forEach(function(result) {
-      if (result.state === "dead") {
-        deadCount += 1;
-        return;
-      }
-      if (result.state === "unknown") unknownCount += 1;
-      filtered.push(result.page);
-    });
+  this._checkLimit(res);
+  if (signal && signal.aborted) throw new Error("Page request cancelled.");
+  if (!res || res.status < 200 || res.status >= 300) {
+    throw new Error("ComicHubFree page is unavailable" + (res && res.status ? " (HTTP " + res.status + ")" : "") + ".");
   }
-  return {
-    pages: filtered,
-    deadCount: deadCount,
-    unknownCount: unknownCount,
-  };
+  var data = binary ? String(res.data || "") : "";
+  var type = this._header(res, "content-type").toLowerCase().split(";")[0];
+  if (/\/images\/site\/|\/logo[^/]*\.png(?:[?#]|$)/i.test(res.url || "") ||
+      data.indexOf("iVBORw0KGgoAAAANSUhEUgAAAFAAAABo") === 0 ||
+      (!binary && type === "image/png" && this._header(res, "content-length") === "2462")) {
+    throw new Error("ComicHubFree returned its logo instead of the comic. This page is unavailable on the site.");
+  }
+  if (!binary) {
+    if (type && type.indexOf("image/") !== 0) throw new Error("ComicHubFree did not return a page image.");
+    return page;
+  }
+  var mime = /^iVBORw0KGgo/.test(data) ? "png" : /^\/9j\//.test(data) ? "jpeg" :
+    /^UklGR.{6}XRUJQ/.test(data) ? "webp" : /^R0lGOD/.test(data) ? "gif" :
+    /^....[A-Za-z0-9+/]GZ0eXBh(?:dmlm|dmlz)/.test(data) ? "avif" : "";
+  if (!mime || data.length < 32 || (!sample && res.status === 206)) {
+    throw new Error("ComicHubFree did not return a complete page image.");
+  }
+  return sample ? page : { url: "data:image/" + mime + ";base64," + data };
 };
 
 ComicHubFree._titleFromPath = function(path) {
@@ -371,6 +388,7 @@ ComicHubFree.getChapters = async function(mangaId) {
       menu.forEach(function(item) { ids[item.id] = true; });
       if (Object.keys(ids).length === total && chapters.every(function(item) { return ids[item.id]; })) add(menu);
     } catch (error) {
+      this._checkLimit();
       // Some issues have no reader. Their series index can still be paged.
     }
   }
@@ -404,11 +422,14 @@ ComicHubFree.getChapters = async function(mangaId) {
   });
 };
 
-ComicHubFree.getPages = async function(chapterId) {
-  var path = this._pathFromUrl(chapterId);
+ComicHubFree._pageList = async function(chapterId, signal) {
+  if (signal && signal.aborted) throw new Error("Page request cancelled.");
+  this._checkLimit();
+  var path = this._pathFromUrl(chapterId).replace(/\/all\/?$/i, "");
   var chapterUrl = this._absUrl(path);
   var allUrl = chapterUrl.replace(/\/$/, "") + "/all";
-  var html = await this._fetchText(allUrl, this._headers({ "Referer": chapterUrl }));
+  var html = await this._fetchText(allUrl, this._headers({ "Referer": chapterUrl }), signal);
+  if (signal && signal.aborted) throw new Error("Page request cancelled.");
   var pages = [];
   var seen = {};
   var imgRe = /<img[^>]+class=["'][^"']*\bchapter_img\b[^"']*["'][\s\S]*?>/gi;
@@ -427,14 +448,44 @@ ComicHubFree.getPages = async function(chapterId) {
     throw new Error("ComicHubFree did not expose any valid page images for this issue.");
   }
 
-  var validation = await this._filterLivePages(pages);
-  if (validation.pages.length === 0 && validation.deadCount > 0) {
-    throw new Error("ComicHubFree lists this issue, but its page image files are missing on the source site.");
-  }
-  if (validation.pages.length === 0) {
-    throw new Error("ComicHubFree returned no readable pages for this issue.");
-  }
-  return validation.pages;
+  return pages;
+};
+
+// Keep direct URLs and Referer headers for CBZ downloads and older readers.
+// One small sample catches an unavailable issue without a burst of HEADs.
+// Preserve every position: removing one file would renumber later pages.
+ComicHubFree.getPages = async function(chapterId) {
+  var pages = await this._pageList(chapterId);
+  await this._readImage(pages[0], true);
+  return pages;
+};
+
+// Cinder's indexed reader requests the current page first, even on resume.
+// Return the verified bytes directly so rendering needs no second request.
+// Keep a bounded amount inline. Large issues continue through native image
+// loading and disk caching instead of accumulating the entire book in JS.
+ComicHubFree.openIndexedReaderChapter = async function(chapterId, signal) {
+  var source = this;
+  var pages = await this._pageList(chapterId, signal);
+  var remaining = 16 * 1024 * 1024;
+  return {
+    length: pages.length,
+    getPage: async function(index, pageSignal) {
+      var page = pages[index];
+      if (!page) throw new Error("ComicHubFree page is out of range.");
+      if ((signal && signal.aborted) || (pageSignal && pageSignal.aborted)) throw new Error("Page request cancelled.");
+      source._checkLimit();
+      if (remaining <= 0) return page;
+      var image = await source._readImage(page, false, pageSignal || signal);
+      if (signal && signal.aborted) throw new Error("Page request cancelled.");
+      if (image === page || image.url.length > remaining) {
+        remaining = 0;
+        return page;
+      }
+      remaining -= image.url.length;
+      return image;
+    },
+  };
 };
 
 ComicHubFree.getSettings = function() {

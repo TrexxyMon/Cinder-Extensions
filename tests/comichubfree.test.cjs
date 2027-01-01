@@ -104,15 +104,129 @@ test("new series heading and cover take precedence over the site logo", async ()
   assert.equal(detail.description, "Description");
   assert.equal(detail.status, "ongoing");
 });
-test("opens a selected issue with the original ID and skips site graphics and dead pages", async () => {
+test("keeps every page number without a HEAD storm, including a 100-page collection", async () => {
   const reader = issue(1) + "/all";
-  const page = issue(1) + "/88/1.jpg";
-  const { ext } = load({ [series]: list(item(1), 1),
-    [reader]: '<img class="chapter_img" src="/images/site/logo.png"><img class="chapter_img lazyload" data-src="' +
-      page + '"><img class="chapter_img" src="' + issue(1) + '/88/2.jpg">', [page]: 200 });
+  const page = n => issue(1) + "/88/" + n + ".jpg";
+  const { ext, calls } = load({ [series]: list(item(1), 1), [page(1)]: 200,
+    [reader]: '<img class="chapter_img" src="/images/site/logo.png">' +
+      Array.from({ length: 100 }, (_, i) => '<img class="chapter_img lazyload" data-src="' + page(i+1) + '">').join("") });
   const [chapter] = await ext.getChapters(series);
   const pages = await ext.getPages(chapter.id);
-  assert.equal(pages.length, 1);
-  assert.equal(pages[0].url, base + page);
+  assert.equal(pages.length, 100);
+  assert.equal(pages[0].url, base + page(1));
+  assert.equal(pages[99].url, base + page(100));
   assert.equal(pages[0].headers.Referer, base + reader);
+  assert.deepEqual(calls, [base + series, base + reader, base + page(1)]);
+});
+
+const placeholder = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABoCAMAAABR5odfAAAChVBMVEUAAABzuCgxiTEh";
+const png = "iVBORw0KGgoAAAANSUhEUgAABgAAAAgACAIAAABR5odfAAAChVBMVEUAAABzuCgxiTEh";
+const picture = (data = png) => ({ status: 200, headers: { "content-type": "image/png" }, data });
+function readerFixture(images) {
+  const calls = [];
+  const http = async (url, options) => {
+    calls.push({ url, options });
+    if (url.endsWith("/all")) return { status: 200, data: Array.from({length: 10}, (_, i) =>
+      '<img class="chapter_img" src="data:image/gif;base64,AAAA" data-src="' + issue(1) + '/88/' + (i+1) + '.jpg">').join('') };
+    return images.shift() || picture();
+  };
+  let now = 1700000000000;
+  class Clock extends Date { static now() { return now; } }
+  const ctx = { cinder: { fetch: http, fetchBase64: http }, URL, Date: Clock };
+  vm.runInNewContext(source, ctx);
+  return { ext: ctx.__cinderExport, calls, advance: ms => { now += ms; } };
+}
+test("rejects the reported 80x104 site logo even under numeric JPG URLs with HTTP 200 or 206", async () => {
+  for (const status of [200,206]) {
+    const { ext, calls } = readerFixture([{ ...picture(placeholder), status }]);
+    await assert.rejects(ext.getPages(issue(1)), /logo/i);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].options.headers.Referer, base + issue(1) + "/all");
+  }
+});
+test("does not accept a redirected logo, missing first page or HTML challenge as a comic", async () => {
+  for (const bad of [{ ...picture(), url: base + "/images/site/logo.png" }, {status:404}, {status:200,headers:{"content-type":"text/html"},data:"PGh0bWw+"}]) {
+    const { ext, calls } = readerFixture([bad]);
+    await assert.rejects(ext.getPages(issue(1)), /logo|missing|unavailable|image/i);
+    assert.equal(calls.length, 2);
+  }
+});
+test("returns ordinary URLs for downloads and older readers after just one image check", async () => {
+  const { ext, calls } = readerFixture([picture()]);
+  const pages = await ext.getPages(issue(1));
+  assert.equal(calls.length, 2);
+  assert.equal(pages.length, 10);
+  assert.equal(pages[0].url, base + issue(1) + "/88/1.jpg");
+  assert.equal(pages[0].headers.Range, undefined);
+  assert.equal(pages[9].headers.Referer, base + issue(1) + "/all");
+});
+test("on-demand reads validate the actual requested page and never hand a placeholder to the reader", async () => {
+  const { ext, calls } = readerFixture([picture(), picture(placeholder), picture()]);
+  const chapter = await ext.openIndexedReaderChapter(issue(1));
+  assert.equal(chapter.length, 10);
+  assert.equal(calls.length, 1);
+  assert.equal((await chapter.getPage(5)).url, "data:image/png;base64," + png);
+  assert.equal(calls[1].url, base + issue(1) + "/88/6.jpg");
+  await assert.rejects(chapter.getPage(6), /logo/i);
+  assert.equal((await chapter.getPage(7)).url, "data:image/png;base64," + png);
+  await assert.rejects(chapter.getPage(8, { aborted: true }), /cancel/i);
+  assert.equal(calls.length, 4);
+});
+test("respects HTTP 429 Retry-After before fetching any more pages and permits retry after expiry", async () => {
+  for (const value of ["19", new Date(1700000019000).toUTCString()]) {
+    const { ext, calls, advance } = readerFixture([{status:429, headers:{"Retry-After":value}}]);
+    const chapter = await ext.openIndexedReaderChapter(issue(1));
+    await assert.rejects(chapter.getPage(1), /429.*19/);
+    advance(18000);
+    await assert.rejects(chapter.getPage(2), /429/);
+    await assert.rejects(ext.getPages(issue(1)), /429/);
+    assert.equal(calls.length, 2);
+    advance(1000);
+    assert.match((await chapter.getPage(1)).url, /^data:image\/png/);
+    assert.equal(calls.length, 3);
+  }
+});
+test("a rate-limited reader document is never retried or mistaken for a missing issue", async () => {
+  const ctx = { cinder: { fetch: async () => ({ status: 429, headers: { "retry-after": "25" } }) }, URL };
+  vm.runInNewContext(source, ctx);
+  await assert.rejects(ctx.__cinderExport.getPages(issue(1)), /429.*25/);
+});
+test("ordinary PNG and WebP bytes are read by signature even under a .jpg path", async () => {
+  const webp = "UklGRk4aDABXRUJQVlA4WAoAAAAIAAAAAQAAAQAAQUxQSAIAAAAA";
+  const { ext, calls } = readerFixture([picture(webp), picture(png)]);
+  const chapter = await ext.openIndexedReaderChapter(base + issue(1) + "/all");
+  assert.equal(calls[0].url, base + issue(1) + "/all");
+  assert.equal((await chapter.getPage(0)).url, "data:image/webp;base64," + webp);
+  assert.equal((await chapter.getPage(1)).url, "data:image/png;base64," + png);
+  assert.equal(calls.length, 3);
+});
+test("caps retained image URLs and keeps headers after handing long issues to native loading", async () => {
+  const big = picture(png + "A".repeat(4 * 1024 * 1024));
+  const { ext, calls } = readerFixture([big,big,big,big]);
+  const chapter = await ext.openIndexedReaderChapter(issue(1));
+  for (let i=0; i<3; i++) assert.ok((await chapter.getPage(i)).url.startsWith("data:image/png;"));
+  for (let i=3; i<6; i++) {
+    const page = await chapter.getPage(i);
+    assert.equal(page.url, base + issue(1) + "/88/" + (i+1) + ".jpg");
+    assert.equal(page.headers.Referer, base + issue(1) + "/all");
+    assert.equal(page.headers.Range, undefined);
+  }
+  assert.equal(calls.length, 5);
+});
+test("older hosts without binary fetch reject the logo by PNG size and never request the rest", async () => {
+  const { ext, calls } = load({ [issue(1) + "/all"]: '<img class="chapter_img" src="' + issue(1) + '/88/1.jpg">' });
+  const ctx = {cinder:{ fetch: async (_, opts) => opts.method === "HEAD" ?
+    {status:200,headers:{"Content-Length": "2462","Content-Type":"image/png"}} : {status:200,data:'<img class="chapter_img" src="' + issue(1) + '/88/1.jpg">'} }, URL};
+  vm.runInNewContext(source,ctx);
+  await assert.rejects(ctx.__cinderExport.getPages(issue(1)), /logo/);
+  await assert.rejects(ext.getPages(issue(1)), /404/);
+  assert.equal(calls.length, 2);
+});
+test("a 429 from a long series selector cannot trigger a pagination burst", async () => {
+  let count = 0;
+  const ctx = {cinder:{ fetch:async () => ++count === 1 ? {status:200,data:list(item(3), 3, 2)} :
+    {status:429,headers:{}} }, URL};
+  vm.runInNewContext(source,ctx);
+  await assert.rejects(ctx.__cinderExport.getChapters(series),/429/);
+  assert.equal(count,2);
 });
