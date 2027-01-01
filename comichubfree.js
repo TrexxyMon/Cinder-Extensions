@@ -2,7 +2,7 @@ var ComicHubFree = {};
 
 ComicHubFree.id = "comichubfree";
 ComicHubFree.name = "ComicHubFree";
-ComicHubFree.version = "0.1.4-cinder";
+ComicHubFree.version = "0.1.5-cinder";
 ComicHubFree.icon = "CHF";
 ComicHubFree.description = "Read western comics from ComicHubFree.";
 ComicHubFree.contentType = "comics";
@@ -263,21 +263,22 @@ ComicHubFree.getMangaDetails = async function(id) {
   var info = (html.match(/<div[^>]+class=["'][^"']*\bmovie-info\b[^"']*["'][\s\S]*?(?=<div[^>]+class=["'][^"']*\bepisode-list\b|<\/main>|$)/i) || [])[0] || html;
   var seriesInfo = (info.match(/<div[^>]+class=["'][^"']*\bseries-info\b[^"']*["'][\s\S]*?<\/div>/i) || [])[0] || info;
   var description = this._stripTags((info.match(/<div[^>]+id=["']film-content["'][^>]*>([\s\S]*?)<\/div>/i) || [])[1]);
-  var imageTag = (seriesInfo.match(/<img[\s\S]*?>/i) || [])[0] || "";
+  var coverBlock = (html.match(/<div\b[^>]*class=["'][^"']*\bm-hero__cover\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i) || [])[1];
+  var imageTag = ((coverBlock || seriesInfo).match(/<img[\s\S]*?>/i) || [])[0] || "";
   var cover = this._imageFromHtml(imageTag);
-  var title = this._stripTags((html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) || [])[1]) || this._titleFromPath(path);
+  var title = this._seriesTitle(html) || this._titleFromPath(path);
 
   function meta(label) {
     var re = new RegExp("<dt[^>]*>\\s*" + label + "\\s*:?\\s*<\\/dt>\\s*<dd[^>]*>([\\s\\S]*?)<\\/dd>", "i");
     return ComicHubFree._stripTags((seriesInfo.match(re) || [])[1]);
   }
 
-  var statusText = meta("Status");
+  var statusText = meta("Status") || this._stripTags((html.match(/<a\b[^>]*class=["'][^"']*\bm-status\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/i) || [])[1]);
   var status = /completed/i.test(statusText) ? "completed" : (/ongoing/i.test(statusText) ? "ongoing" : "unknown");
   return {
     id: path,
     title: title,
-    author: meta("Authors") || "Various",
+    author: meta("Authors") || meta("Author") || "Various",
     description: description,
     cover: cover,
     coverHeaders: cover ? this._imageHeaders(url) : undefined,
@@ -288,43 +289,117 @@ ComicHubFree.getMangaDetails = async function(id) {
   };
 };
 
+// The current series page shows up to 50 issues. Its reader has a full
+// choose-issue menu, whose URLs have a trailing /all. Preserve the original
+// path IDs so previously saved chapters and downloaded pages still match.
+ComicHubFree._chapterPath = function(href, slug) {
+  var url = this._absUrl(href).replace(/[?#].*$/, "").replace(/\/+$/, "").replace(/\/all$/i, "");
+  if (url.indexOf(this.BASE_URL + "/") !== 0) return "";
+  var path = url.slice(this.BASE_URL.length);
+  if (!/^\/[^/]+\/[^/]+$/.test(path) || path.indexOf("/" + slug + "/") !== 0) return "";
+  return path;
+};
+
+ComicHubFree._seriesTitle = function(html) {
+  var heading = this._stripTags((html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i) || [])[1]);
+  return heading.replace(/^Read\s+(.+?)\s+Comics Online for Free$/i, "$1");
+};
+
+ComicHubFree._chapterList = function(html, slug) {
+  var list = html.match(/<ul\b[^>]*(?:\bid=["']chapter-list["']|\bclass=["'][^"']*\bm-chapters\b[^"']*["'])[^>]*>([\s\S]*?)<\/ul>/i);
+  var rows = list ? /<li\b[^>]*>([\s\S]*?)<\/li>/gi : /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  var body = list ? list[1] : html;
+  var chapters = [];
+  var row;
+  while ((row = rows.exec(body)) !== null) {
+    var link = row[1].match(/<a\b([^>]*)>([\s\S]*?)<\/a>/i);
+    if (!link) continue;
+    var id = this._chapterPath(this._attr(link[1], "href"), slug);
+    if (!id) continue;
+    var label = (link[2].match(/<span\b[^>]*class=["'][^"']*\bm-chapters__title\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i) || [])[1];
+    var title = this._stripTags(label || link[2].replace(/<time\b[^>]*>[\s\S]*?<\/time>/gi, ""));
+    var date = this._attr((row[1].match(/<time\b[^>]*>/i) || [])[0], "datetime") ||
+      (row[1].match(/<td[^>]*>\s*([0-9]{1,2}-[A-Za-z]{3}-[0-9]{4})\s*<\/td>/i) || [])[1];
+    chapters.push({ id: id, title: title || this._titleFromPath(id), dateUploaded: date || undefined });
+  }
+  return chapters;
+};
+
+ComicHubFree._issueMenu = function(html, slug, seriesTitle) {
+  var menu = html.match(/<select\b[^>]*\bname=["']chapter_select["'][^>]*>([\s\S]*?)<\/select>/i);
+  if (!menu) return [];
+  var options = /<option\b([^>]*)>([\s\S]*?)<\/option>/gi;
+  var chapters = [];
+  var option;
+  while ((option = options.exec(menu[1])) !== null) {
+    var id = this._chapterPath(this._attr(option[1], "value"), slug);
+    if (!id) continue;
+    var title = this._stripTags(option[2]) || this._titleFromPath(id);
+    if (seriesTitle && title.indexOf(seriesTitle) !== 0) title = seriesTitle + " " + title;
+    chapters.push({ id: id, title: title });
+  }
+  return chapters;
+};
+
 ComicHubFree.getChapters = async function(mangaId) {
-  var path = this._pathFromUrl(mangaId);
+  var path = this._pathFromUrl(mangaId).replace(/\/+$/, "");
+  var slug = path.split("/").pop();
   var url = this._absUrl(path);
   var html = await this._fetchText(url);
+  var totalText = (html.match(/>\s*Issues\s*<\/span>\s*<strong[^>]*>\s*([\d,]+)/i) || [])[1] || "";
+  var total = Number(totalText.replace(/,/g, ""));
   var chapters = [];
   var seen = {};
-  var rowRe = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
-  var rowMatch;
-  var sourceIndex = 0;
-  while ((rowMatch = rowRe.exec(html)) !== null) {
-    var row = rowMatch[1];
-    if (row.indexOf("<a") === -1) continue;
-    var linkMatch = row.match(/<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i);
-    if (!linkMatch) continue;
-    var chapterUrl = this._absUrl(linkMatch[1]);
-    var chapterPath = this._pathFromUrl(chapterUrl);
-    if (!chapterPath || seen[chapterPath]) continue;
-    seen[chapterPath] = true;
-    var title = this._stripTags(linkMatch[2]) || this._titleFromPath(chapterPath);
-    var chapterNumber = this._numberFromText(title);
-    var date = this._stripTags((row.match(/<td[^>]*>\s*([0-9]{1,2}-[A-Za-z]{3}-[0-9]{4})\s*<\/td>/i) || [])[1]);
-    chapters.push({
-      id: chapterPath,
-      title: title,
-      chapterNumber: chapterNumber,
-      dateUploaded: date || undefined,
-      _sourceIndex: sourceIndex++,
+  function add(items) {
+    items.forEach(function(item) {
+      if (seen[item.id]) return;
+      seen[item.id] = true;
+      chapters.push(item);
     });
   }
-  if (chapters.length === 0) throw new Error("ComicHubFree returned no chapters.");
+  add(this._chapterList(html, slug));
+  if (!chapters.length) throw new Error("ComicHubFree returned no chapters.");
+
+  // Use one extra HTML request for long series. Only accept the selector
+  // when it contains the series count, including the visible issues.
+  if (total > chapters.length) {
+    var first = this._absUrl(chapters[0].id);
+    try {
+      var reader = await this._fetchText(first + "/all", this._headers({ Referer: first }));
+      var menu = this._issueMenu(reader, slug, this._seriesTitle(html));
+      var ids = {};
+      menu.forEach(function(item) { ids[item.id] = true; });
+      if (Object.keys(ids).length === total && chapters.every(function(item) { return ids[item.id]; })) add(menu);
+    } catch (error) {
+      // Some issues have no reader. Their series index can still be paged.
+    }
+  }
+
+  // Never return a truncated catalog as a successful, cacheable response.
+  var page = 1;
+  while ((!total || chapters.length < total) && this._hasNextPage(html)) {
+    var before = chapters.length;
+    if (++page > 100) throw new Error("ComicHubFree issue list is incomplete. Please try again.");
+    html = await this._fetchText(url + "?page=" + page);
+    add(this._chapterList(html, slug));
+    if (chapters.length === before) throw new Error("ComicHubFree issue list is incomplete. Please try again.");
+  }
+  if (total > chapters.length) throw new Error("ComicHubFree issue list is incomplete. Please try again.");
+
+  chapters.forEach(function(chapter, index) {
+    // Avoid treating a publication year in the series title as an issue number.
+    var issue = chapter.id.split("/").pop();
+    var numbered = issue.match(/^(?:issue|chapter)-(\d+(?:\.\d+)?)$/i) ||
+      chapter.title.match(/\b(?:issue|chapter)\s*#?\s*(\d+(?:\.\d+)?)(?:\s|$)/i);
+    chapter.chapterNumber = numbered ? Number(numbered[1]) : ComicHubFree._numberFromText(issue.replace(/[-_]/g, " "));
+    chapter._order = numbered || chapter.chapterNumber ? chapter.chapterNumber : Number.POSITIVE_INFINITY;
+    chapter._index = index;
+  });
   return chapters.sort(function(a, b) {
-    var aNum = a.chapterNumber > 0 ? a.chapterNumber : Number.POSITIVE_INFINITY;
-    var bNum = b.chapterNumber > 0 ? b.chapterNumber : Number.POSITIVE_INFINITY;
-    if (aNum !== bNum) return aNum - bNum;
-    return a._sourceIndex - b._sourceIndex;
+    return a._order - b._order || a._index - b._index;
   }).map(function(chapter) {
-    delete chapter._sourceIndex;
+    delete chapter._order;
+    delete chapter._index;
     return chapter;
   });
 };
